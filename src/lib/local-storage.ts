@@ -3,8 +3,8 @@
 
 import type { DownloadRange, PostFilter, RecentTarget } from "../types/contracts";
 
-export const SETTINGS_KEY = "weibo-dl-settings";
-export const RECENT_TARGETS_KEY = "wecun-recent-targets";
+const SETTINGS_KEY = "weibo-dl-settings";
+const RECENT_TARGETS_KEY = "wecun-recent-targets";
 export const MAX_RECENT_TARGETS = 5;
 
 /** The form settings that survive a restart. */

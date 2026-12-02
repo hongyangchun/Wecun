@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { checkForAppUpdate, relaunchApp, type AppUpdate, type UpdateProgressEvent } from "../lib/tauri-bridge";
 
-export type UpdateToastStatus = "hidden" | "available" | "downloading" | "installing" | "up-to-date" | "error";
+type UpdateToastStatus = "hidden" | "available" | "downloading" | "installing" | "up-to-date" | "error";
 
 export interface UpdateToastState {
   status: UpdateToastStatus;
@@ -13,7 +13,7 @@ export interface UpdateToastState {
   errorMessage: string;
 }
 
-export const INITIAL_UPDATE_TOAST: UpdateToastState = {
+const INITIAL_UPDATE_TOAST: UpdateToastState = {
   status: "hidden",
   version: "",
   notes: "",

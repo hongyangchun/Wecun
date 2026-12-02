@@ -105,6 +105,13 @@ rule("R9", "the reducer stays pure: no bridge, no React", () => {
   return bad.map((spec) => `${rel(file)} imports ${spec}`);
 });
 
+rule("R15", "only src/lib/local-storage.ts accesses localStorage directly", () =>
+  tsFiles()
+    .filter((file) => !file.endsWith("/lib/local-storage.ts"))
+    .filter((file) => /\blocalStorage\s*\./.test(read(file)))
+    .map((file) => `${rel(file)} accesses localStorage directly; go through lib/local-storage.ts`),
+);
+
 // ── The IPC contract, checked from both sides ────────────────────────────────────────────────
 
 function camel(name) {
