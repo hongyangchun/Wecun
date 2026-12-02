@@ -1,3 +1,4 @@
+import { endOfDayTimestamp, startOfDayTimestamp } from "./date";
 import type { BackupMeta, DownloadRange, DownloadRequest, PostFilter, SourceType } from "../types/contracts";
 
 export function extractUidFromUrl(url: string): string | null {
@@ -38,18 +39,6 @@ export function isValidProfileUrl(input: string): boolean {
   return extractUidFromUrl(trimmed) !== null;
 }
 
-export function dateToStartTimestamp(dateStr: string): number {
-  if (!dateStr) return 0;
-  const d = new Date(dateStr + "T00:00:00+08:00");
-  return Math.floor(d.getTime() / 1000);
-}
-
-export function dateToEndTimestamp(dateStr: string): number {
-  if (!dateStr) return 0;
-  const d = new Date(dateStr + "T23:59:59+08:00");
-  return Math.floor(d.getTime() / 1000);
-}
-
 /** What decides whether a download adds to a backup or has to start over. */
 export type BackupRules = Pick<
   FormValues,
@@ -74,7 +63,7 @@ export function canUpdateBackup(backup: BackupMeta, values: BackupRules): boolea
   const windowed = values.sourceType === "profile" && values.downloadRange === "range";
   if (!windowed) return backup.start_timestamp === null;
   if (!values.dateStart) return false;
-  return dateToStartTimestamp(values.dateStart) >= (backup.start_timestamp ?? Number.NEGATIVE_INFINITY);
+  return startOfDayTimestamp(values.dateStart) >= (backup.start_timestamp ?? Number.NEGATIVE_INFINITY);
 }
 
 export interface FormValues {
@@ -100,8 +89,8 @@ export function buildDownloadRequest(values: FormValues): DownloadRequest {
     filter: values.filter,
     include_images: values.includeImages,
     date_range: {
-      start_timestamp: ranged ? dateToStartTimestamp(values.dateStart) : null,
-      end_timestamp: ranged ? dateToEndTimestamp(values.dateEnd) : null,
+      start_timestamp: ranged ? startOfDayTimestamp(values.dateStart) : null,
+      end_timestamp: ranged ? endOfDayTimestamp(values.dateEnd) : null,
     },
     output_dir: values.outputDir,
     ignore_deleted: values.ignoreDeleted,

@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildDownloadRequest,
-  dateToEndTimestamp,
-  dateToStartTimestamp,
   extractUidFromUrl,
   isValidProfileUrl,
 } from "../lib/validation";
+import { endOfDayTimestamp, startOfDayTimestamp } from "../lib/date";
 
 const uidExtractionCases: Array<[string, string]> = [
   ["2166767661", "2166767661"],
@@ -58,13 +57,13 @@ describe("validation utilities", () => {
 
   describe("date conversion", () => {
     it("converts start dates to 00:00:00 +08:00 timestamps", () => {
-      expect(dateToStartTimestamp("")).toBe(0);
-      expect(dateToStartTimestamp("2024-01-01")).toBe(1704038400);
+      expect(startOfDayTimestamp("")).toBe(0);
+      expect(startOfDayTimestamp("2024-01-01")).toBe(1704038400);
     });
 
     it("converts end dates to 23:59:59 +08:00 timestamps", () => {
-      expect(dateToEndTimestamp("")).toBe(0);
-      expect(dateToEndTimestamp("2024-01-01")).toBe(1704124799);
+      expect(endOfDayTimestamp("")).toBe(0);
+      expect(endOfDayTimestamp("2024-01-01")).toBe(1704124799);
     });
   });
 

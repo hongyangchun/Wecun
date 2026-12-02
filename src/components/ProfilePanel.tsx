@@ -7,7 +7,7 @@ import type { ProfileResult } from "../types/contracts";
 interface ProfilePanelProps {
   profile: ProfileResult;
   authorName: string;
-  onExportOpenclaw: () => Promise<string>;
+  onExportReport: () => Promise<string>;
   onClose: () => void;
   /** Run the analysis again, after a key was saved. */
   onAnalyze: () => void;
@@ -90,7 +90,7 @@ function TagList({ items }: { items: [string, number][] }) {
 export default function ProfilePanel({
   profile,
   authorName,
-  onExportOpenclaw,
+  onExportReport,
   onClose,
   onAnalyze,
 }: ProfilePanelProps) {
@@ -102,7 +102,7 @@ export default function ProfilePanel({
     setIsExporting(true);
     setExportedPath(null);
     try {
-      const path = await onExportOpenclaw();
+      const path = await onExportReport();
       setExportedPath(path);
     } catch (err) {
       console.error("Export failed:", err);

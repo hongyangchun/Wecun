@@ -1,10 +1,11 @@
-import { createContext, useContext, useReducer, useRef, useEffect, useState, type Dispatch, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import {
   wizardReducer,
   INITIAL_STATE,
-  type WizardState,
   type WizardAction,
+  type WizardState,
 } from "./wizard-reducer";
+import { loadRecentTargets, loadSettings, saveRecentTargets, saveSettings } from "../lib/local-storage";
 import {
   onProgress,
   onCookieReceived,
@@ -17,7 +18,8 @@ import {
 
 interface WizardContextValue {
   state: WizardState;
-  dispatch: Dispatch<WizardAction>;
+  dispatch: React.Dispatch<WizardAction>;
+  /** False until the saved session was read, so the first screen is the right one. */
   initialized: boolean;
 }
 
@@ -29,107 +31,100 @@ export function useWizard(): WizardContextValue {
   return ctx;
 }
 
+/**
+ * Subscribes `handler` to a backend event for as long as the component is mounted. The latest
+ * `handler` is used without resubscribing, so the subscription is set up exactly once per
+ * `subscribe` function.
+ */
+function useBridgeEvent<Args extends unknown[]>(
+  subscribe: (callback: (...args: Args) => void) => Promise<() => void>,
+  handler: (...args: Args) => void,
+) {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    subscribe((...args) => {
+      if (!cancelled) handlerRef.current(...args);
+    }).then((fn) => {
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [subscribe]);
+}
+
 interface WizardProviderProps {
   children: ReactNode;
 }
 
+function createInitialState(): WizardState {
+  // Hydrate persisted preferences synchronously on first render so the save effect never
+  // overwrites localStorage with empty defaults (including under React StrictMode double-mount).
+  return wizardReducer(INITIAL_STATE, {
+    type: "RESTORE_PREFERENCES",
+    settings: loadSettings(),
+    recentTargets: loadRecentTargets(),
+  });
+}
+
+/** Owns the one `WizardState`: feeds it backend events and stored preferences, and stores the
+ * preferences again when they change. */
 export function WizardProvider({ children }: WizardProviderProps) {
-  const [state, dispatch] = useReducer(wizardReducer, INITIAL_STATE);
+  const [state, dispatch] = useReducer(wizardReducer, undefined, createInitialState);
   const [initialized, setInitialized] = useState(false);
-  const settingsRef = useRef({ loaded: false });
+
+  useBridgeEvent(onProgress, (event) => {
+    dispatch({ type: "UPDATE_PROGRESS", ...event });
+  });
+
+  useBridgeEvent(onCookieReceived, async (cookie) => {
+    dispatch({ type: "LOGIN_SUCCESS", cookie });
+    // The window only gets the cookie from the sign-in page; who it belongs to is a second question.
+    const user = await getCurrentUserInfo().catch(() => null);
+    if (user?.screen_name) {
+      dispatch({ type: "SET_USERNAME", username: user.screen_name, uid: user.uid });
+    } else {
+      dispatch({ type: "USERNAME_FETCH_FAILED" });
+    }
+  });
+
+  useBridgeEvent(onLoginWindowClosed, () => dispatch({ type: "LOGIN_CANCEL" }));
+
+  useBridgeEvent(onLoginInvalid, (message) => dispatch({ type: "LOGIN_INVALID", message }));
 
   useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    onProgress((e) => {
-      if (cancelled) return;
-      dispatch({ type: "UPDATE_PROGRESS", ...e });
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
+    saveSettings({
+      postFilter: state.postFilter,
+      includeImages: state.includeImages,
+      downloadRange: state.downloadRange,
+      ignoreDeleted: state.ignoreDeleted,
+      minTextLength: state.minTextLength,
+      outputDir: state.outputDir,
     });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
+    saveRecentTargets(state.recentTargets);
+  }, [
+    state.postFilter,
+    state.includeImages,
+    state.downloadRange,
+    state.ignoreDeleted,
+    state.minTextLength,
+    state.outputDir,
+    state.recentTargets,
+  ]);
 
+  // The backend forgets its session when it starts; the one it saved on disk is handed back to it,
+  // and the account it belongs to is shown if Weibo still accepts it.
   useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    onCookieReceived(async (cookie) => {
-      if (cancelled) return;
-      dispatch({ type: "LOGIN_SUCCESS", cookie });
-      // Fetch username + uid after successful login
-      try {
-        const user = await getCurrentUserInfo();
-        if (cancelled) return;
-        if (user && user.screen_name) {
-          dispatch({ type: "SET_USERNAME", username: user.screen_name, uid: user.uid });
-        } else {
-          dispatch({ type: "USERNAME_FETCH_FAILED" });
-        }
-      } catch {
-        if (cancelled) return;
-        dispatch({ type: "USERNAME_FETCH_FAILED" });
-      }
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    onLoginWindowClosed(() => {
-      if (cancelled) return;
-      dispatch({ type: "LOGIN_CANCEL" });
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    onLoginInvalid((message) => {
-      if (cancelled) return;
-      dispatch({ type: "LOGIN_INVALID", message });
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
-
-  // Load saved session on mount - restore cached profile immediately and silently validate
-  useEffect(() => {
-    const loadSession = async () => {
+    const restoreSession = async () => {
       try {
         const session = await getSavedSession();
         const cookie = session?.cookie;
@@ -138,15 +133,10 @@ export function WizardProvider({ children }: WizardProviderProps) {
           try {
             await setCookie(cookie);
             const user = await getCurrentUserInfo();
-            if (user && user.screen_name) {
-              dispatch({
-                type: "LOGIN_SUCCESS",
-                cookie,
-                username: user.screen_name,
-                uid: user.uid,
-              });
+            if (user?.screen_name) {
+              dispatch({ type: "LOGIN_SUCCESS", cookie, username: user.screen_name, uid: user.uid });
             } else if (session?.screen_name) {
-              // Fall back to cached session profile if network check was inconclusive
+              // Weibo would not say who this is; the name saved with the session is the best guess.
               dispatch({
                 type: "LOGIN_SUCCESS",
                 cookie,
@@ -155,60 +145,17 @@ export function WizardProvider({ children }: WizardProviderProps) {
               });
             }
           } catch {
-            // Cookie invalid or expired, user will need to login manually
+            // The cookie no longer works; the user signs in again.
           }
         }
       } catch {
-        // Ignore storage read failure on startup so UI still initializes
+        // Storage can be read later; the window still shows.
       } finally {
         setInitialized(true);
       }
     };
-    loadSession();
+    void restoreSession();
   }, []);
-
-  useEffect(() => {
-    if (settingsRef.current.loaded) return;
-    settingsRef.current.loaded = true;
-    try {
-      const raw = localStorage.getItem("weibo-dl-settings");
-      if (raw) {
-        const s = JSON.parse(raw);
-        if (s.postFilter) dispatch({ type: "SET_POST_FILTER", filter: s.postFilter });
-        if (s.includeImages !== undefined) dispatch({ type: "SET_INCLUDE_IMAGES", value: s.includeImages });
-        if (s.downloadRange) dispatch({ type: "SET_DOWNLOAD_RANGE", range: s.downloadRange });
-        if (s.ignoreDeleted !== undefined) dispatch({ type: "SET_IGNORE_DELETED", value: s.ignoreDeleted });
-        if (s.minTextLength !== undefined) dispatch({ type: "SET_MIN_TEXT_LENGTH", value: s.minTextLength });
-        if (typeof s.outputDir === "string" && s.outputDir) {
-          dispatch({ type: "SET_OUTPUT_DIR", dir: s.outputDir });
-        }
-      }
-    } catch {
-      void 0;
-    }
-  }, []);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem("weibo-dl-settings", JSON.stringify({
-        postFilter: state.postFilter,
-        includeImages: state.includeImages,
-        downloadRange: state.downloadRange,
-        ignoreDeleted: state.ignoreDeleted,
-        minTextLength: state.minTextLength,
-        outputDir: state.outputDir,
-      }));
-    } catch {
-      void 0;
-    }
-  }, [
-    state.postFilter,
-    state.includeImages,
-    state.downloadRange,
-    state.ignoreDeleted,
-    state.minTextLength,
-    state.outputDir,
-  ]);
 
   return (
     <WizardContext.Provider value={{ state, dispatch, initialized }}>
