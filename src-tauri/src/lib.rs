@@ -8,9 +8,10 @@ pub mod state;
 pub mod utils;
 
 use commands::{
-    analyze_profile, cancel_download, clear_saved_cookie_cmd, export_posts, export_profile, get_current_user_info,
-    get_log_dir, get_saved_cookie, get_saved_session, has_saved_cookie, load_saved_cookie_cmd, lookup_user_info,
-    inspect_backup, open_login_window, set_cookie_cmd, start_download,
+    analyze_profile, cancel_download, clear_saved_cookie_cmd, export_posts, export_profile,
+    get_current_user_info, get_log_dir, get_saved_cookie, get_saved_session, has_saved_cookie,
+    inspect_backup, load_saved_cookie_cmd, lookup_user_info, open_login_window, set_cookie_cmd,
+    start_download,
 };
 use commands::{clear_ai_key, get_ai_key_status, set_ai_key};
 use state::AppState;
@@ -43,7 +44,9 @@ pub fn run() {
             tauri_plugin_log::Builder::new()
                 .targets([
                     tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stderr),
-                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir { file_name: None }),
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                        file_name: None,
+                    }),
                 ])
                 // The app's own diagnostics at debug level; dependencies only when they complain.
                 .level(log::LevelFilter::Warn)

@@ -68,7 +68,12 @@ pub fn markdown_export_filename(type_label: &str, date_range_label: &str) -> Str
 
 /// Generate unified export filename with author name
 /// Format: "AuthorName_Type-StartDate-EndDate.ext"
-pub fn unified_export_filename(author_name: &str, type_label: &str, date_range_label: &str, extension: &str) -> String {
+pub fn unified_export_filename(
+    author_name: &str,
+    type_label: &str,
+    date_range_label: &str,
+    extension: &str,
+) -> String {
     let author = sanitize_filename(author_name);
     let type_part = sanitize_filename(type_label);
     let date_part = sanitize_filename(date_range_label);

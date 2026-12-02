@@ -22,7 +22,11 @@ impl ProfileService {
     ///
     /// A failed AI call does not fail the analysis: the report shows the local statistics and says
     /// what is missing and why.
-    pub async fn analyze<R: Runtime>(&self, output_dir: &str, app: &AppHandle<R>) -> Result<ProfileResult, AppError> {
+    pub async fn analyze<R: Runtime>(
+        &self,
+        output_dir: &str,
+        app: &AppHandle<R>,
+    ) -> Result<ProfileResult, AppError> {
         let bundle = cache::load_cache_bundle(output_dir).await?;
         let posts = &bundle.posts;
 

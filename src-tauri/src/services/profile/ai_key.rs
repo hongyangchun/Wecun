@@ -32,7 +32,8 @@ pub fn save_to(dir: &Path, key: &str) -> Result<(), AppError> {
         options.mode(0o600);
     }
     let mut file = options.open(&staging).map_err(AppError::Io)?;
-    file.write_all(key.trim().as_bytes()).map_err(AppError::Io)?;
+    file.write_all(key.trim().as_bytes())
+        .map_err(AppError::Io)?;
     drop(file);
     fs::rename(&staging, key_path(dir)).map_err(AppError::Io)
 }
@@ -55,7 +56,10 @@ pub fn read<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
 }
 
 pub fn save<R: Runtime>(app: &AppHandle<R>, key: &str) -> Result<(), AppError> {
-    let dir = app.path().app_data_dir().map_err(|error| AppError::ApiError(error.to_string()))?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| AppError::ApiError(error.to_string()))?;
     save_to(&dir, key)
 }
 
@@ -81,8 +85,15 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.join(FILE_NAME)).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600, "other users on this machine must not be able to read the key");
+            let mode = std::fs::metadata(dir.join(FILE_NAME))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                mode, 0o600,
+                "other users on this machine must not be able to read the key"
+            );
         }
 
         clear_from(&dir);

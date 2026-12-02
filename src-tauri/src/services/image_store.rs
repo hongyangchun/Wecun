@@ -51,7 +51,8 @@ impl ImageStoreService {
             }
         }
 
-        Err(last_err.unwrap_or_else(|| AppError::ApiError(format!("Failed to download image: {url}"))))
+        Err(last_err
+            .unwrap_or_else(|| AppError::ApiError(format!("Failed to download image: {url}"))))
     }
 
     async fn fetch_and_save(
@@ -70,7 +71,9 @@ impl ImageStoreService {
 
         let status = resp.status();
         if !status.is_success() {
-            return Err(AppError::ApiError(format!("HTTP {status} for image: {url}")));
+            return Err(AppError::ApiError(format!(
+                "HTTP {status} for image: {url}"
+            )));
         }
 
         let bytes = resp.bytes().await.map_err(AppError::Network)?;
@@ -107,27 +110,26 @@ impl ImageStoreService {
         let mut results = Vec::with_capacity(items.len());
 
         let mut iter = items.into_iter();
-        let spawn_next = |set: &mut JoinSet<(String, Option<String>)>,
-                              url: String,
-                              filename: String| {
-            let sem = Arc::clone(&semaphore);
-            let dir = Arc::clone(&target_dir);
-            let client = client.clone();
-            set.spawn(async move {
-                let _permit = match sem.acquire_owned().await {
-                    Ok(permit) => permit,
-                    Err(_) => return (url, None),
-                };
-                let svc = ImageStoreService::new();
-                match svc.download_image(&client, &url, &dir, &filename).await {
-                    Ok(local) => (url, Some(local)),
-                    Err(_e) => {
-                                                log::warn!("image download failed {url}: {_e}");
-                        (url, None)
+        let spawn_next =
+            |set: &mut JoinSet<(String, Option<String>)>, url: String, filename: String| {
+                let sem = Arc::clone(&semaphore);
+                let dir = Arc::clone(&target_dir);
+                let client = client.clone();
+                set.spawn(async move {
+                    let _permit = match sem.acquire_owned().await {
+                        Ok(permit) => permit,
+                        Err(_) => return (url, None),
+                    };
+                    let svc = ImageStoreService::new();
+                    match svc.download_image(&client, &url, &dir, &filename).await {
+                        Ok(local) => (url, Some(local)),
+                        Err(_e) => {
+                            log::warn!("image download failed {url}: {_e}");
+                            (url, None)
+                        }
                     }
-                }
-            });
-        };
+                });
+            };
 
         // Prime initial window up to concurrency * 2 so cancellation stays responsive
         for _ in 0..(IMAGE_DOWNLOAD_CONCURRENCY * 2) {
@@ -175,7 +177,7 @@ impl ImageStoreService {
             match self.download_image(client, url, target_dir, filename).await {
                 Ok(local) => results.push((url.clone(), local)),
                 Err(_e) => {
-                                        log::warn!("image download failed {url}: {_e}");
+                    log::warn!("image download failed {url}: {_e}");
                 }
             }
         }

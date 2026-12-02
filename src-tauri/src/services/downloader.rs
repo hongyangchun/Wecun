@@ -55,25 +55,43 @@ pub fn parse_weibo_datetime(created_at: &str) -> Option<DateTime<FixedOffset>> {
     let now_utc = Utc::now();
 
     if created_at.contains("秒前") {
-        if let Some(n) = created_at.split('秒').next().and_then(|s| s.trim().parse::<i64>().ok()) {
+        if let Some(n) = created_at
+            .split('秒')
+            .next()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+        {
             return Some((now_utc - chrono::Duration::seconds(n)).with_timezone(&offset));
         }
     }
     if created_at.contains("分钟前") {
-        if let Some(n) = created_at.split('分').next().and_then(|s| s.trim().parse::<i64>().ok()) {
+        if let Some(n) = created_at
+            .split('分')
+            .next()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+        {
             return Some((now_utc - chrono::Duration::minutes(n)).with_timezone(&offset));
         }
     }
     if created_at.contains("小时前") {
-        if let Some(n) = created_at.split('小').next().and_then(|s| s.trim().parse::<i64>().ok()) {
+        if let Some(n) = created_at
+            .split('小')
+            .next()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+        {
             return Some((now_utc - chrono::Duration::hours(n)).with_timezone(&offset));
         }
     }
     if created_at.contains("今天") {
         if let Some(hm) = created_at.split_whitespace().nth(1) {
             let mut parts = hm.split(':');
-            let h = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-            let m = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            let h = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            let m = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
 
             let bj_now = now_utc.with_timezone(&offset);
             if let Some(dt) = bj_now.date_naive().and_hms_opt(h, m, 0) {
@@ -86,8 +104,14 @@ pub fn parse_weibo_datetime(created_at: &str) -> Option<DateTime<FixedOffset>> {
     if created_at.contains("昨天") {
         if let Some(hm) = created_at.split_whitespace().nth(1) {
             let mut parts = hm.split(':');
-            let h = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-            let m = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            let h = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            let m = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
 
             let bj_yesterday = (now_utc - chrono::Duration::days(1)).with_timezone(&offset);
             if let Some(dt) = bj_yesterday.date_naive().and_hms_opt(h, m, 0) {
@@ -99,7 +123,10 @@ pub fn parse_weibo_datetime(created_at: &str) -> Option<DateTime<FixedOffset>> {
     }
 
     // Format: "04-07 10:00" (Current year)
-    if created_at.len() == 11 && created_at.chars().nth(2) == Some('-') && created_at.chars().nth(5) == Some(' ') {
+    if created_at.len() == 11
+        && created_at.chars().nth(2) == Some('-')
+        && created_at.chars().nth(5) == Some(' ')
+    {
         let bj_now = now_utc.with_timezone(&offset);
         let year = bj_now.year();
         let full_date = format!("{}-{}", year, created_at);
@@ -161,7 +188,10 @@ pub(crate) fn image_extension(url: &str) -> String {
         .unwrap_or_else(|| "jpg".to_string())
 }
 
-pub(crate) fn format_date_range_label(start_timestamp: Option<i64>, end_timestamp: Option<i64>) -> String {
+pub(crate) fn format_date_range_label(
+    start_timestamp: Option<i64>,
+    end_timestamp: Option<i64>,
+) -> String {
     match (
         start_timestamp.and_then(timestamp_to_local_date),
         end_timestamp.and_then(timestamp_to_local_date),
@@ -223,7 +253,10 @@ mod tests {
         let ts = parse_weibo_date_to_timestamp("5分钟前");
         let now = Utc::now().timestamp();
         assert!(ts > 0, "Should parse relative minutes");
-        assert!(ts <= now - 240 && ts >= now - 360, "Should be about 5 minutes ago");
+        assert!(
+            ts <= now - 240 && ts >= now - 360,
+            "Should be about 5 minutes ago"
+        );
     }
 
     #[test]
@@ -232,7 +265,10 @@ mod tests {
         assert!(ts > 0, "Should parse 'today' format");
         let now = Utc::now().timestamp();
         assert!(ts <= now, "Today 00:00 should not be in the future");
-        assert!(ts > now - 86400, "Today 00:00 should be within the last 24 hours");
+        assert!(
+            ts > now - 86400,
+            "Today 00:00 should be within the last 24 hours"
+        );
     }
 
     #[test]
@@ -242,7 +278,10 @@ mod tests {
         // Just verify it's in the past
         let now = Utc::now().timestamp();
         assert!(ts < now, "Yesterday should be in the past");
-        assert!(ts > now - 172800, "Yesterday should be within last 48 hours");
+        assert!(
+            ts > now - 172800,
+            "Yesterday should be within last 48 hours"
+        );
     }
 
     #[test]
@@ -267,16 +306,28 @@ mod tests {
     #[test]
     fn test_count_visible_chars() {
         let html = "<p>Hello <b>world</b></p>";
-        assert_eq!(count_visible_chars(html), 10, "Should count visible characters excluding tags");
+        assert_eq!(
+            count_visible_chars(html),
+            10,
+            "Should count visible characters excluding tags"
+        );
 
         let plain = "Hello world";
         assert_eq!(count_visible_chars(plain), 10, "Should count plain text");
 
         let with_spaces = "Hello   world";
-        assert_eq!(count_visible_chars(with_spaces), 10, "Should not count whitespace");
+        assert_eq!(
+            count_visible_chars(with_spaces),
+            10,
+            "Should not count whitespace"
+        );
 
         let empty = "";
-        assert_eq!(count_visible_chars(empty), 0, "Empty string should return 0");
+        assert_eq!(
+            count_visible_chars(empty),
+            0,
+            "Empty string should return 0"
+        );
     }
 
     #[test]
@@ -286,21 +337,30 @@ mod tests {
             text: "Short".to_string(),
             ..Default::default()
         };
-        assert!(needs_long_text(&raw_with_flag), "Should need long text when flag is true");
+        assert!(
+            needs_long_text(&raw_with_flag),
+            "Should need long text when flag is true"
+        );
 
         let raw_with_expand = RawPost {
             is_long_text: Some(false),
             text: "点击展开全文".to_string(),
             ..Default::default()
         };
-        assert!(needs_long_text(&raw_with_expand), "Should need long text when text contains '展开'");
+        assert!(
+            needs_long_text(&raw_with_expand),
+            "Should need long text when text contains '展开'"
+        );
 
         let raw_normal = RawPost {
             is_long_text: Some(false),
             text: "Normal short post".to_string(),
             ..Default::default()
         };
-        assert!(!needs_long_text(&raw_normal), "Should not need long text for normal post");
+        assert!(
+            !needs_long_text(&raw_normal),
+            "Should not need long text for normal post"
+        );
     }
 
     #[test]
@@ -310,14 +370,20 @@ mod tests {
             ..Default::default()
         };
         let result = normalize_raw_post_for_export(raw, Some("Long text".to_string()), None);
-        assert_eq!(result.text, "Long text", "Should replace text with long text");
+        assert_eq!(
+            result.text, "Long text",
+            "Should replace text with long text"
+        );
 
         let raw2 = RawPost {
             text: "Original".to_string(),
             ..Default::default()
         };
         let result2 = normalize_raw_post_for_export(raw2, None, None);
-        assert_eq!(result2.text, "Original", "Should keep original text when no long text");
+        assert_eq!(
+            result2.text, "Original",
+            "Should keep original text when no long text"
+        );
 
         let raw3 = RawPost {
             text: "Original".to_string(),
@@ -328,16 +394,34 @@ mod tests {
             ..Default::default()
         };
         let result3 = normalize_raw_post_for_export(raw3, None, Some("Long retweeted".to_string()));
-        assert_eq!(result3.retweeted_status.as_ref().unwrap().text, "Long retweeted", "Should replace retweeted text");
+        assert_eq!(
+            result3.retweeted_status.as_ref().unwrap().text,
+            "Long retweeted",
+            "Should replace retweeted text"
+        );
     }
 
     #[test]
     fn test_image_extension_extraction() {
         assert_eq!(image_extension("https://example.com/image.jpg"), "jpg");
-        assert_eq!(image_extension("https://example.com/image.png?size=large"), "png");
-        assert_eq!(image_extension("https://example.com/image.jpeg#fragment"), "jpeg");
-        assert_eq!(image_extension("https://example.com/image"), "jpg", "Should default to jpg when no extension");
-        assert_eq!(image_extension(""), "jpg", "Should default to jpg for empty string");
+        assert_eq!(
+            image_extension("https://example.com/image.png?size=large"),
+            "png"
+        );
+        assert_eq!(
+            image_extension("https://example.com/image.jpeg#fragment"),
+            "jpeg"
+        );
+        assert_eq!(
+            image_extension("https://example.com/image"),
+            "jpg",
+            "Should default to jpg when no extension"
+        );
+        assert_eq!(
+            image_extension(""),
+            "jpg",
+            "Should default to jpg for empty string"
+        );
     }
 
     #[test]

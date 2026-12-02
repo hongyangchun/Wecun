@@ -23,7 +23,9 @@ async fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
     if let Err(err) = fs::rename(&tmp_path, path).await {
         // Fallback on platforms where rename over an existing file can fail
         let _ = fs::remove_file(path).await;
-        fs::rename(&tmp_path, path).await.map_err(|_| AppError::Io(err))?;
+        fs::rename(&tmp_path, path)
+            .await
+            .map_err(|_| AppError::Io(err))?;
     }
     Ok(())
 }
@@ -94,7 +96,8 @@ pub async fn save_finished_backup(
     .map_err(|e| AppError::Parse(e.to_string()))?;
     write_atomic(&dir.join(CACHE_FILE_NAME), &json).await?;
 
-    let description = serde_json::to_string_pretty(&backup).map_err(|e| AppError::Parse(e.to_string()))?;
+    let description =
+        serde_json::to_string_pretty(&backup).map_err(|e| AppError::Parse(e.to_string()))?;
     // Written last: a description is only there when the posts it describes are.
     write_atomic(&dir.join(BACKUP_FILE_NAME), &description).await
 }
@@ -138,8 +141,8 @@ fn parse_cached_posts(content: &str) -> Result<CachedPosts, AppError> {
         return Ok(bundle);
     }
 
-    let posts =
-        serde_json::from_str::<Vec<WeiboPost>>(content).map_err(|e| AppError::Parse(e.to_string()))?;
+    let posts = serde_json::from_str::<Vec<WeiboPost>>(content)
+        .map_err(|e| AppError::Parse(e.to_string()))?;
     Ok(CachedPosts {
         export_context: ExportContext::default(),
         posts,
@@ -151,7 +154,10 @@ fn parse_cached_posts(content: &str) -> Result<CachedPosts, AppError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_cached_posts, save_cache_checkpoint, save_cache_bundle, load_cache_bundle_sync, load_posts_cache_sync, CACHE_DIR_NAME, CACHE_FILE_NAME};
+    use super::{
+        load_cache_bundle_sync, load_posts_cache_sync, parse_cached_posts, save_cache_bundle,
+        save_cache_checkpoint, CACHE_DIR_NAME, CACHE_FILE_NAME,
+    };
     use crate::models::{CheckpointMeta, ExportContext, WeiboImage, WeiboPost};
 
     fn sample_post(id: &str) -> WeiboPost {
@@ -260,7 +266,8 @@ mod tests {
         .expect("checkpoint cache should be written");
 
         let cache_path = output_dir.join(CACHE_DIR_NAME).join(CACHE_FILE_NAME);
-        let content = std::fs::read_to_string(&cache_path).expect("checkpoint cache file should exist");
+        let content =
+            std::fs::read_to_string(&cache_path).expect("checkpoint cache file should exist");
         let bundle = parse_cached_posts(&content).expect("checkpoint cache should deserialize");
 
         let checkpoint = bundle.checkpoint.expect("checkpoint metadata should exist");
@@ -296,7 +303,10 @@ mod tests {
         let content = std::fs::read_to_string(&cache_path).expect("cache file should be readable");
         let bundle = parse_cached_posts(&content).expect("cache should deserialize");
 
-        assert!(bundle.checkpoint.is_none(), "Bundle should not have checkpoint");
+        assert!(
+            bundle.checkpoint.is_none(),
+            "Bundle should not have checkpoint"
+        );
         assert_eq!(bundle.posts.len(), 1);
         assert_eq!(bundle.posts[0].mblogid, "bundle-post");
 
@@ -324,7 +334,8 @@ mod tests {
                 "total_fetched": 100,
                 "total_posts": 200
             }
-        })).unwrap();
+        }))
+        .unwrap();
 
         let cache_file = output_dir.join(CACHE_DIR_NAME).join(CACHE_FILE_NAME);
         std::fs::create_dir_all(cache_file.parent().unwrap()).unwrap();
@@ -353,7 +364,8 @@ mod tests {
                 "type_label": "微博备份"
             },
             "posts": posts
-        })).unwrap();
+        }))
+        .unwrap();
 
         let cache_file = output_dir.join(CACHE_DIR_NAME).join(CACHE_FILE_NAME);
         std::fs::create_dir_all(cache_file.parent().unwrap()).unwrap();
@@ -374,7 +386,10 @@ mod tests {
         let output_dir_str = output_dir.to_string_lossy().to_string();
 
         let result = load_cache_bundle_sync(&output_dir_str);
-        assert!(result.is_err(), "Should error when cache file doesn't exist");
+        assert!(
+            result.is_err(),
+            "Should error when cache file doesn't exist"
+        );
 
         std::fs::remove_dir_all(&output_dir).ok();
     }
@@ -383,10 +398,7 @@ mod tests {
     async fn save_and_load_roundtrip() {
         let output_dir = temp_output_dir("roundtrip");
         let output_dir_str = output_dir.to_string_lossy().to_string();
-        let posts = vec![
-            sample_post("roundtrip-1"),
-            sample_post("roundtrip-2"),
-        ];
+        let posts = vec![sample_post("roundtrip-1"), sample_post("roundtrip-2")];
 
         save_cache_bundle(
             &posts,
@@ -414,7 +426,10 @@ mod tests {
 
         let output_dir = temp_output_dir("finished-backup");
         let dir = output_dir.to_string_lossy().to_string();
-        assert!(super::inspect_backup(&dir).is_none(), "nothing is there yet");
+        assert!(
+            super::inspect_backup(&dir).is_none(),
+            "nothing is there yet"
+        );
 
         let posts = vec![sample_post("finished-post")];
         let described = BackupMeta {
@@ -428,15 +443,27 @@ mod tests {
             start_timestamp: None,
             end_timestamp: None,
         };
-        super::save_finished_backup(&posts, &dir, ExportContext::default(), &described, Vec::new())
-            .await
-            .expect("a finished backup is saved");
+        super::save_finished_backup(
+            &posts,
+            &dir,
+            ExportContext::default(),
+            &described,
+            Vec::new(),
+        )
+        .await
+        .expect("a finished backup is saved");
 
         let inspected = super::inspect_backup(&dir).expect("the backup can be inspected");
-        assert_eq!(inspected.post_count, 1, "the count comes from the posts, not from the caller");
+        assert_eq!(
+            inspected.post_count, 1,
+            "the count comes from the posts, not from the caller"
+        );
         let bundle = super::load_cache_bundle_sync(&dir).unwrap();
         assert!(bundle.checkpoint.is_none());
-        assert_eq!(bundle.backup.map(|backup| backup.author), Some("测试用户".to_string()));
+        assert_eq!(
+            bundle.backup.map(|backup| backup.author),
+            Some("测试用户".to_string())
+        );
 
         // An interrupted run writes a checkpoint instead; it is not a finished backup any more.
         super::save_cache_checkpoint(
@@ -464,12 +491,21 @@ mod tests {
         .unwrap();
         assert!(super::inspect_backup(&dir).is_none());
 
-        super::save_finished_backup(&posts, &dir, ExportContext::default(), &described, Vec::new())
-            .await
-            .unwrap();
+        super::save_finished_backup(
+            &posts,
+            &dir,
+            ExportContext::default(),
+            &described,
+            Vec::new(),
+        )
+        .await
+        .unwrap();
         super::clear(&dir);
         assert!(super::inspect_backup(&dir).is_none());
-        assert!(super::load_cache_bundle_sync(&dir).is_err(), "a run that starts over is not mistaken for a continuation");
+        assert!(
+            super::load_cache_bundle_sync(&dir).is_err(),
+            "a run that starts over is not mistaken for a continuation"
+        );
 
         std::fs::remove_dir_all(&output_dir).ok();
     }

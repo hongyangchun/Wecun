@@ -28,7 +28,8 @@ impl MarkdownExportService {
         if single {
             self.export_single(posts, output_dir, export_context).await
         } else {
-            self.export_per_post(posts, output_dir, export_context).await
+            self.export_per_post(posts, output_dir, export_context)
+                .await
         }
     }
 
@@ -40,7 +41,10 @@ impl MarkdownExportService {
     ) -> Result<(), AppError> {
         let mut content = String::new();
         content.push_str("# 微博备份\n\n");
-        content.push_str(&format!("时间范围：{}\n\n", export_context.date_range_label));
+        content.push_str(&format!(
+            "时间范围：{}\n\n",
+            export_context.date_range_label
+        ));
         content.push_str(&format!("共 {} 条微博\n\n", posts.len()));
         content.push_str("---\n\n");
 
@@ -81,7 +85,10 @@ impl MarkdownExportService {
             let content = self.format_post(post, true);
             let dest = posts_dir.join(filename);
             fs::write(&dest, content).await.map_err(AppError::Io)?;
-            index.push_str(&format!("- [{} — {}](./{})\n", post.author, post.created_at, filename));
+            index.push_str(&format!(
+                "- [{} — {}](./{})\n",
+                post.author, post.created_at, filename
+            ));
         }
 
         fs::write(posts_dir.join("index.md"), index)

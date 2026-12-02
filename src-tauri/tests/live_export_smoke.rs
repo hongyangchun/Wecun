@@ -3,14 +3,14 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::TimeZone;
-use wecun_lib::models::{DateRange, DownloadRequest, PostFilter, SourceType};
-use wecun_lib::services::pipeline::DownloadService;
-use wecun_lib::services::export_markdown::MarkdownExportService;
-use wecun_lib::services::cache;
-use wecun_lib::services::markdown_export_filename;
-use wecun_lib::state::AppState;
-use tauri::Manager;
 use tauri::test::{mock_builder, mock_context, noop_assets};
+use tauri::Manager;
+use wecun_lib::models::{DateRange, DownloadRequest, PostFilter, SourceType};
+use wecun_lib::services::cache;
+use wecun_lib::services::export_markdown::MarkdownExportService;
+use wecun_lib::services::markdown_export_filename;
+use wecun_lib::services::pipeline::DownloadService;
+use wecun_lib::state::AppState;
 
 fn create_app() -> tauri::App<tauri::test::MockRuntime> {
     mock_builder()
@@ -42,7 +42,10 @@ async fn live_session_exports_real_long_post_content() {
     let state = handle.state::<AppState>();
 
     let cookie = actual_saved_cookie();
-    assert!(!cookie.trim().is_empty(), "saved live Weibo cookie should not be blank");
+    assert!(
+        !cookie.trim().is_empty(),
+        "saved live Weibo cookie should not be blank"
+    );
     state.set_cookie(cookie);
 
     let output_dir = temp_output_dir();
@@ -55,18 +58,22 @@ async fn live_session_exports_real_long_post_content() {
         filter: PostFilter::All,
         include_images: false,
         date_range: DateRange {
-            start_timestamp: Some(chrono::FixedOffset::east_opt(8 * 3600)
-                .unwrap()
-                .with_ymd_and_hms(2026, 4, 3, 0, 0, 0)
-                .single()
-                .unwrap()
-                .timestamp()),
-            end_timestamp: Some(chrono::FixedOffset::east_opt(8 * 3600)
-                .unwrap()
-                .with_ymd_and_hms(2026, 4, 3, 23, 59, 59)
-                .single()
-                .unwrap()
-                .timestamp()),
+            start_timestamp: Some(
+                chrono::FixedOffset::east_opt(8 * 3600)
+                    .unwrap()
+                    .with_ymd_and_hms(2026, 4, 3, 0, 0, 0)
+                    .single()
+                    .unwrap()
+                    .timestamp(),
+            ),
+            end_timestamp: Some(
+                chrono::FixedOffset::east_opt(8 * 3600)
+                    .unwrap()
+                    .with_ymd_and_hms(2026, 4, 3, 23, 59, 59)
+                    .single()
+                    .unwrap()
+                    .timestamp(),
+            ),
         },
         output_dir: output_dir.to_string_lossy().to_string(),
         ignore_deleted: false,
@@ -81,12 +88,17 @@ async fn live_session_exports_real_long_post_content() {
         .expect("live export smoke test failed");
 
     let output_dir_str = output_dir.to_string_lossy().to_string();
-    let cached_bundle = cache::load_cache_bundle_sync(&output_dir_str)
-        .expect("expected cache file to exist");
+    let cached_bundle =
+        cache::load_cache_bundle_sync(&output_dir_str).expect("expected cache file to exist");
     let cached_posts = cached_bundle.posts;
 
     MarkdownExportService::new()
-        .export(&cached_posts, &output_dir_str, &cached_bundle.export_context, true)
+        .export(
+            &cached_posts,
+            &output_dir_str,
+            &cached_bundle.export_context,
+            true,
+        )
         .await
         .expect("markdown export failed");
 

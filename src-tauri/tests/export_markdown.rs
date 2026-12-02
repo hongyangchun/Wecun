@@ -42,7 +42,12 @@ async fn test_markdown_single() {
     .unwrap();
 
     let date_part = format_date_range_for_filename("2024-01-01至2024-01-31");
-    let output = dir.join(unified_export_filename("测试用户", "微博备份", &date_part, "md"));
+    let output = dir.join(unified_export_filename(
+        "测试用户",
+        "微博备份",
+        &date_part,
+        "md",
+    ));
     assert!(output.exists());
 
     let content = std::fs::read_to_string(&output).unwrap();
