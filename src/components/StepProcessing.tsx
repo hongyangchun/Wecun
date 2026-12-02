@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, memo } from "react";
-import { LogPanel, ProgressRing } from "./ui";
+import LogPanel from "./ui/LogPanel";
+import ProgressRing from "./ui/ProgressRing";
 import { DONATION_CONFIG } from "../lib/app-config";
 import { describeDownloadIssues } from "../lib/outcome";
 import type { ProcessStatus } from "../state/wizard-reducer";

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { SegmentedControl } from "./ui";
+import SegmentedControl from "./ui/SegmentedControl";
 import { lookupUserInfo, pickDirectory } from "../lib/tauri-bridge";
 import { canUpdateBackup, extractUidFromUrl, isValidProfileUrl } from "../lib/validation";
 import type { BackupMeta, DownloadRange, PostFilter, RecentTarget } from "../types/contracts";

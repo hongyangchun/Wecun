@@ -171,83 +171,6 @@ input:focus:not(:focus-visible) {
   background: var(--color-bg-hover);
 }
 
-/* ── Step Indicator ── */
-
-.step-nav {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
-  padding: 20px 24px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  flex-shrink: 0;
-}
-
-.step-node {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.step-dot {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: 600;
-  flex-shrink: 0;
-  transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.step-dot--done {
-  background: var(--color-success);
-  color: white;
-}
-
-.step-dot--active {
-  background: var(--color-accent);
-  color: white;
-  box-shadow: 0 0 0 3px var(--color-accent-subtle);
-}
-
-.step-dot--pending {
-  background: var(--color-bg-inset);
-  color: var(--color-text-disabled);
-}
-
-.step-label {
-  font-size: 13px;
-  font-weight: 500;
-  transition: color 200ms ease;
-}
-
-.step-label--active {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
-.step-label--done {
-  color: var(--color-text-tertiary);
-}
-
-.step-label--pending {
-  color: var(--color-text-disabled);
-}
-
-.step-connector {
-  width: 40px;
-  height: 1.5px;
-  margin: 0 10px;
-  border-radius: 1px;
-  transition: background 300ms ease;
-}
-
-.step-connector--done { background: oklch(from var(--color-success) l c h / 0.4); }
-.step-connector--pending { background: var(--color-border); }
-
 /* ── Content Area ── */
 
 .step-content {
@@ -260,26 +183,6 @@ input:focus:not(:focus-visible) {
 .step-content::-webkit-scrollbar { width: 4px; }
 .step-content::-webkit-scrollbar-track { background: transparent; }
 .step-content::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 2px; }
-
-.step-heading {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--color-text);
-  letter-spacing: -0.02em;
-  margin-bottom: 8px;
-}
-
-.step-hint {
-  font-size: 12px;
-  color: var(--color-text-tertiary);
-  text-align: right;
-  padding: 0 24px 12px;
-}
-
-.step-hint--inline {
-  text-align: left;
-  padding: 0;
-}
 
 /* ── Footer ── */
 
@@ -464,18 +367,6 @@ input[type="date"]::-webkit-datetime-edit-year-field:focus {
   outline: none;
 }
 
-.form-field {
-  margin-bottom: 20px;
-}
-
-.form-label {
-  display: block;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  margin-bottom: 8px;
-}
-
 .form-hint {
   font-size: 12px;
   color: var(--color-text-tertiary);
@@ -567,64 +458,6 @@ input[type="date"]::-webkit-datetime-edit-year-field:focus {
   font-weight: 700;
   color: var(--color-text);
   font-variant-numeric: tabular-nums;
-}
-
-/* ── Step Sections (visual grouping) ── */
-
-.step-section {
-  padding: 0;
-  margin-bottom: 20px;
-}
-
-.step-section-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  margin-bottom: 10px;
-}
-
-/* ── Radio Card (Export Format) ── */
-
-.radio-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px;
-  border-radius: var(--radius-lg);
-  border: 1.5px solid var(--color-border);
-  background: var(--color-bg-elevated);
-  cursor: pointer;
-  transition: all 150ms ease;
-  margin-bottom: 8px;
-}
-
-.radio-card:hover { border-color: oklch(from var(--color-accent) l c h / 0.4); }
-
-.radio-card--active {
-  border-color: var(--color-accent);
-  background: var(--color-accent-subtle);
-}
-
-.radio-card input[type="radio"] {
-  width: 16px;
-  height: 16px;
-  margin-top: 1px;
-  accent-color: var(--color-accent);
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.radio-card-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.radio-card-desc {
-  font-size: 12px;
-  color: var(--color-text-tertiary);
-  margin-top: 2px;
-  line-height: 1.5;
 }
 
 /* ── Checkbox ── */
@@ -744,25 +577,7 @@ input[type="date"]::-webkit-datetime-edit-year-field:focus {
   line-height: 1.5;
 }
 
-/* ── Divider ── */
-
-.divider {
-  height: 1px;
-  background: var(--color-border-subtle);
-  margin: 20px 0;
-}
-
-/* ── Dir display ── */
-
-.dir-display {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-inset);
-  margin-top: 12px;
-}
+/* ── Directory row ── */
 
 .dir-display-path {
   font-size: 12px;
@@ -885,70 +700,7 @@ input[type="date"]::-webkit-datetime-edit-year-field:focus {
 }
 
 /* 小按钮样式 */
-.btn-small {
-  flex: 1;
-  padding: 6px 8px;
-  font-size: 12px;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg);
-  color: var(--color-text);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all 120ms ease;
-}
-
-.btn-small:hover {
-  background: var(--color-bg-inset);
-}
-
-.btn-small--primary {
-  background: var(--color-accent);
-  color: white;
-  border-color: var(--color-accent);
-}
-
-.btn-small--primary:hover {
-  opacity: 0.9;
-}
-
-.btn-small--danger {
-  color: var(--color-danger);
-}
-
-.btn-small--danger:hover {
-  background: rgba(255, 69, 58, 0.1);
-}
-
 /* 动画 */
-@keyframes slideInRight {
-  from {
-    transform: translateX(100%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes slideUp {
-  from {
-    transform: translateY(20px);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
 /* ── Single-Page Workspace ── */
 
 .workspace-sections {
