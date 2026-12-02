@@ -42,7 +42,7 @@ const renderPanel = (profile: ProfileResult) =>
     <ProfilePanel
       profile={profile}
       authorName="测试"
-      onExportOpenclaw={vi.fn().mockResolvedValue("/tmp/report.md")}
+      onExportReport={vi.fn().mockResolvedValue("/tmp/report.md")}
       onClose={vi.fn()}
       onAnalyze={vi.fn()}
     />,

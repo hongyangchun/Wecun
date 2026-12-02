@@ -1,19 +1,14 @@
 import { useState } from "react";
 import { openLoginWindow } from "../lib/tauri-bridge";
-import type { Dispatch } from "react";
-import type { WizardAction } from "../state/wizard-reducer";
+import { useWizard } from "../state/wizard-context";
 
-interface StepLoginProps {
-  isLoggedIn: boolean;
-  isLoggingIn: boolean;
-  username: string;
-  usernameFetchFailed: boolean;
-  restoreError?: string;
-  dispatch: Dispatch<WizardAction>;
-}
-
-export default function StepLogin({ isLoggingIn, restoreError, dispatch }: StepLoginProps) {
+/** The screen before signing in: one button that opens Weibo's QR sign-in window. */
+export default function StepLogin() {
   const [isOpening, setIsOpening] = useState(false);
+  const {
+    state: { isLoggingIn, loginError: restoreError },
+    dispatch,
+  } = useWizard();
 
   const handleLogin = async () => {
     setIsOpening(true);

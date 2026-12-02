@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { canUpdateBackup, dateToStartTimestamp, type FormValues } from "../lib/validation";
+import { startOfDayTimestamp } from "../lib/date";
+import { canUpdateBackup, type FormValues } from "../lib/validation";
 import type { BackupMeta } from "../types/contracts";
 
 const form: FormValues = {
@@ -43,8 +44,8 @@ describe("canUpdateBackup", () => {
   it("starts over when the window reaches further back than the backup did", () => {
     const ranged: BackupMeta = {
       ...backup,
-      start_timestamp: dateToStartTimestamp("2024-01-10"),
-      end_timestamp: dateToStartTimestamp("2024-01-20"),
+      start_timestamp: startOfDayTimestamp("2024-01-10"),
+      end_timestamp: startOfDayTimestamp("2024-01-20"),
     };
 
     expect(canUpdateBackup(ranged, form), "all-time now, a window before").toBe(false);

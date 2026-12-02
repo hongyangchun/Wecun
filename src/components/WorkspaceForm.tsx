@@ -1,73 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import SegmentedControl from "./ui/SegmentedControl";
-import { lookupUserInfo, pickDirectory } from "../lib/tauri-bridge";
+import { lookupUserInfo, openOutputDir, pickDirectory } from "../lib/tauri-bridge";
 import { canUpdateBackup, extractUidFromUrl, isValidProfileUrl } from "../lib/validation";
-import type { BackupMeta, DownloadRange, PostFilter, RecentTarget } from "../types/contracts";
+import { toYmd } from "../lib/date";
+import { useWizard } from "../state/wizard-context";
 
 interface WorkspaceFormProps {
-  sourceType: "profile" | "favorites";
-  onSourceTypeChange: (type: "profile" | "favorites") => void;
-  profileUrl: string;
-  onProfileUrlChange: (url: string) => void;
-  currentUsername: string;
-  currentUid: string;
-  recentTargets: RecentTarget[];
-  onRemoveRecentTarget: (uid: string) => void;
-  onResolvedAuthor: (uid: string, screenName: string) => void;
-  postFilter: PostFilter;
-  onPostFilterChange: (f: PostFilter) => void;
-  includeImages: boolean;
-  onIncludeImagesChange: (v: boolean) => void;
-  downloadRange: DownloadRange;
-  onDownloadRangeChange: (r: DownloadRange) => void;
-  dateStart: string;
-  onDateStartChange: (d: string) => void;
-  dateEnd: string;
-  onDateEndChange: (d: string) => void;
-  ignoreDeleted: boolean;
-  onIgnoreDeletedChange: (v: boolean) => void;
-  minTextLength: number;
-  onMinTextLengthChange: (v: number) => void;
-  outputDir: string;
-  onDirChange: (dir: string) => void;
-  onOpenOutputDir: () => void;
-  onStartDownload: () => void;
+  /** Whether "开始下载" may run with the form as it is. */
   canStart: boolean;
-  /** The finished backup in the chosen directory, when it is the current target's. */
-  existingBackup: BackupMeta | null;
-  freshDownload: boolean;
-  onFreshDownloadChange: (value: boolean) => void;
-  onExportExisting: () => void;
-}
-
-function formatDate(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function getDatePresets(): Array<{ id: string; label: string; start: string; end: string }> {
-  const now = new Date();
-  const today = formatDate(now);
-
-  const monthAgo = new Date(now);
-  monthAgo.setMonth(monthAgo.getMonth() - 1);
-
-  const threeMonthsAgo = new Date(now);
-  threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
-
-  const yearAgo = new Date(now);
-  yearAgo.setFullYear(yearAgo.getFullYear() - 1);
-
-  const startOfYear = `${now.getFullYear()}-01-01`;
-
-  return [
-    { id: "1m", label: "近 1 个月", start: formatDate(monthAgo), end: today },
-    { id: "3m", label: "近 3 个月", start: formatDate(threeMonthsAgo), end: today },
-    { id: "1y", label: "近 1 年", start: formatDate(yearAgo), end: today },
-    { id: "ytd", label: "今年", start: startOfYear, end: today },
-  ];
+  /** Starts the download; the form itself only forwards Enter in the address field. */
+  onStartDownload: () => void;
 }
 
 function MinLengthInput({ value, onChange }: { value: number; onChange: (n: number) => void }) {
@@ -94,46 +36,56 @@ function MinLengthInput({ value, onChange }: { value: number; onChange: (n: numb
   );
 }
 
+/** Quick picks for the date range: the last month, three months, year, or this year. */
+function getDatePresets(): Array<{ id: string; label: string; start: string; end: string }> {
+  const now = new Date();
+  const today = toYmd(now);
+
+  const monthAgo = new Date(now);
+  monthAgo.setMonth(monthAgo.getMonth() - 1);
+
+  const threeMonthsAgo = new Date(now);
+  threeMonthsAgo.setMonth(threeMonthsAgo.getMonth() - 3);
+
+  const yearAgo = new Date(now);
+  yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+
+  return [
+    { id: "1m", label: "近 1 个月", start: toYmd(monthAgo), end: today },
+    { id: "3m", label: "近 3 个月", start: toYmd(threeMonthsAgo), end: today },
+    { id: "1y", label: "近 1 年", start: toYmd(yearAgo), end: today },
+    { id: "ytd", label: "今年", start: `${now.getFullYear()}-01-01`, end: today },
+  ];
+}
+
 type PreviewState =
   | { status: "idle" }
   | { status: "loading"; uid: string }
   | { status: "found"; uid: string; screenName: string }
   | { status: "error"; uid: string };
 
-export default function WorkspaceForm({
-  sourceType,
-  onSourceTypeChange,
-  profileUrl,
-  onProfileUrlChange,
-  currentUsername,
-  currentUid,
-  recentTargets,
-  onRemoveRecentTarget,
-  onResolvedAuthor,
-  postFilter,
-  onPostFilterChange,
-  includeImages,
-  onIncludeImagesChange,
-  downloadRange,
-  onDownloadRangeChange,
-  dateStart,
-  onDateStartChange,
-  dateEnd,
-  onDateEndChange,
-  ignoreDeleted,
-  onIgnoreDeletedChange,
-  minTextLength,
-  onMinTextLengthChange,
-  outputDir,
-  onDirChange,
-  onOpenOutputDir,
-  onStartDownload,
-  canStart,
-  existingBackup,
-  freshDownload,
-  onFreshDownloadChange,
-  onExportExisting,
-}: WorkspaceFormProps) {
+/** The single screen after signing in: who to back up, with what options, where. Reads and
+ * writes the wizard state directly; the only thing it hands up is "start". */
+export default function WorkspaceForm({ canStart, onStartDownload }: WorkspaceFormProps) {
+  const { state, dispatch } = useWizard();
+  const {
+    sourceType,
+    profileUrl,
+    currentUid,
+    username: currentUsername,
+    recentTargets,
+    postFilter,
+    includeImages,
+    downloadRange,
+    dateStart,
+    dateEnd,
+    ignoreDeleted,
+    minTextLength,
+    outputDir,
+    existingBackup,
+    freshDownload,
+  } = state;
+  const setProfileUrl = (url: string) => dispatch({ type: "SET_PROFILE_URL", url });
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [preview, setPreview] = useState<PreviewState>({ status: "idle" });
 
@@ -155,7 +107,7 @@ export default function WorkspaceForm({
     // Immediate match if it's the current logged-in user
     if (currentUid && extractedUid === currentUid && currentUsername) {
       setPreview({ status: "found", uid: extractedUid, screenName: currentUsername });
-      onResolvedAuthor(extractedUid, currentUsername);
+      dispatch({ type: "SET_RESOLVED_AUTHOR", uid: extractedUid, screenName: currentUsername });
       return;
     }
 
@@ -168,7 +120,7 @@ export default function WorkspaceForm({
           if (cancelled) return;
           if (user && user.screen_name) {
             setPreview({ status: "found", uid: user.uid, screenName: user.screen_name });
-            onResolvedAuthor(user.uid, user.screen_name);
+            dispatch({ type: "SET_RESOLVED_AUTHOR", uid: user.uid, screenName: user.screen_name });
           } else {
             setPreview({ status: "error", uid: extractedUid });
           }
@@ -183,11 +135,11 @@ export default function WorkspaceForm({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [sourceType, extractedUid, currentUid, currentUsername, onResolvedAuthor]);
+  }, [sourceType, extractedUid, currentUid, currentUsername, dispatch]);
 
   const handlePickDir = async () => {
     const dir = await pickDirectory();
-    if (dir) onDirChange(dir);
+    if (dir) dispatch({ type: "SET_OUTPUT_DIR", dir });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -237,7 +189,7 @@ export default function WorkspaceForm({
             <button
               type="button"
               className="inline-pill-btn"
-              onClick={() => onProfileUrlChange(`https://weibo.com/u/${currentUid}`)}
+              onClick={() => setProfileUrl(`https://weibo.com/u/${currentUid}`)}
             >
               备份我自己
             </button>
@@ -250,7 +202,7 @@ export default function WorkspaceForm({
             { value: "favorites", label: "我的收藏" },
           ]}
           value={sourceType}
-          onChange={onSourceTypeChange}
+          onChange={(value) => dispatch({ type: "SET_SOURCE_TYPE", sourceType: value })}
           ariaLabel="备份来源"
         />
 
@@ -265,7 +217,7 @@ export default function WorkspaceForm({
               type="text"
               placeholder="粘贴微博主页链接（如 weibo.com/u/2166767661）或输入 UID"
               value={profileUrl}
-              onChange={(e) => onProfileUrlChange(e.target.value.trim())}
+              onChange={(e) => setProfileUrl(e.target.value.trim())}
               onKeyDown={handleKeyDown}
             />
 
@@ -302,7 +254,7 @@ export default function WorkspaceForm({
                         <button
                           type="button"
                           className="recent-chip-btn"
-                          onClick={() => onProfileUrlChange(`https://weibo.com/u/${item.uid}`)}
+                          onClick={() => setProfileUrl(`https://weibo.com/u/${item.uid}`)}
                           title={`UID: ${item.uid}`}
                         >
                           @{item.screenName}
@@ -310,7 +262,7 @@ export default function WorkspaceForm({
                         <button
                           type="button"
                           className="recent-chip-remove"
-                          onClick={() => onRemoveRecentTarget(item.uid)}
+                          onClick={() => dispatch({ type: "REMOVE_RECENT_TARGET", uid: item.uid })}
                           aria-label={`移除 ${item.screenName}`}
                         >
                           ×
@@ -339,7 +291,7 @@ export default function WorkspaceForm({
                 { value: "range", label: "指定时间段" },
               ]}
               value={downloadRange}
-              onChange={onDownloadRangeChange}
+              onChange={(value) => dispatch({ type: "SET_DOWNLOAD_RANGE", range: value })}
               ariaLabel="时间范围"
             />
 
@@ -354,8 +306,8 @@ export default function WorkspaceForm({
                         type="button"
                         className={`preset-chip ${isActive ? "preset-chip--active" : ""}`}
                         onClick={() => {
-                          onDateStartChange(preset.start);
-                          onDateEndChange(preset.end);
+                          dispatch({ type: "SET_DATE_START", date: preset.start });
+                          dispatch({ type: "SET_DATE_END", date: preset.end });
                         }}
                       >
                         {preset.label}
@@ -369,7 +321,7 @@ export default function WorkspaceForm({
                     className="input"
                     style={{ height: 34, flex: 1 }}
                     value={dateStart}
-                    onChange={(e) => onDateStartChange(e.target.value)}
+                    onChange={(e) => dispatch({ type: "SET_DATE_START", date: e.target.value })}
                     aria-label="开始日期"
                   />
                   <span style={{ fontSize: 12, color: "var(--color-text-tertiary)" }}>至</span>
@@ -378,7 +330,7 @@ export default function WorkspaceForm({
                     className="input"
                     style={{ height: 34, flex: 1 }}
                     value={dateEnd}
-                    onChange={(e) => onDateEndChange(e.target.value)}
+                    onChange={(e) => dispatch({ type: "SET_DATE_END", date: e.target.value })}
                     aria-label="结束日期"
                   />
                 </div>
@@ -394,7 +346,7 @@ export default function WorkspaceForm({
           <input
             type="checkbox"
             checked={includeImages}
-            onChange={(e) => onIncludeImagesChange(e.target.checked)}
+            onChange={(e) => dispatch({ type: "SET_INCLUDE_IMAGES", value: e.target.checked })}
           />
           <div>
             <span className="check-label">包含高清原图</span>
@@ -440,7 +392,7 @@ export default function WorkspaceForm({
                     <input
                       type="checkbox"
                       checked={postFilter === "original"}
-                      onChange={(e) => onPostFilterChange(e.target.checked ? "original" : "all")}
+                      onChange={(e) => dispatch({ type: "SET_POST_FILTER", filter: e.target.checked ? "original" : "all" })}
                     />
                     <span className="check-label">仅原创（不包含转发微博）</span>
                   </label>
@@ -449,11 +401,11 @@ export default function WorkspaceForm({
                     <input
                       type="checkbox"
                       checked={minTextLength > 0}
-                      onChange={(e) => onMinTextLengthChange(e.target.checked ? 20 : 0)}
+                      onChange={(e) => dispatch({ type: "SET_MIN_TEXT_LENGTH", value: e.target.checked ? 20 : 0 })}
                     />
                     <div>
                       <span className="check-label">忽略短微博</span>
-                      <MinLengthInput value={minTextLength} onChange={onMinTextLengthChange} />
+                      <MinLengthInput value={minTextLength} onChange={(value) => dispatch({ type: "SET_MIN_TEXT_LENGTH", value })} />
                     </div>
                   </label>
                 </>
@@ -462,7 +414,7 @@ export default function WorkspaceForm({
                   <input
                     type="checkbox"
                     checked={ignoreDeleted}
-                    onChange={(e) => onIgnoreDeletedChange(e.target.checked)}
+                    onChange={(e) => dispatch({ type: "SET_IGNORE_DELETED", value: e.target.checked })}
                   />
                   <div>
                     <span className="check-label">忽略已删除微博</span>
@@ -476,7 +428,7 @@ export default function WorkspaceForm({
                   <input
                     type="checkbox"
                     checked={freshDownload}
-                    onChange={(e) => onFreshDownloadChange(e.target.checked)}
+                    onChange={(e) => dispatch({ type: "SET_FRESH_DOWNLOAD", value: e.target.checked })}
                   />
                   <div>
                     <span className="check-label">重新完整下载</span>
@@ -500,7 +452,7 @@ export default function WorkspaceForm({
               <button
                 type="button"
                 className="inline-pill-btn"
-                onClick={onOpenOutputDir}
+                onClick={() => void openOutputDir(outputDir)}
                 title="在访达 / 资源管理器中打开"
               >
                 打开目录
@@ -542,7 +494,11 @@ export default function WorkspaceForm({
         <section className="workspace-card">
           <div className="workspace-card-header">
             <span className="workspace-card-title">已有备份</span>
-            <button type="button" className="inline-pill-btn" onClick={onExportExisting}>
+            <button
+              type="button"
+              className="inline-pill-btn"
+              onClick={() => dispatch({ type: "OPEN_EXISTING_BACKUP", postCount: existingBackup.post_count })}
+            >
               导出已有备份
             </button>
           </div>

@@ -4,7 +4,7 @@ import ProgressRing from "./ui/ProgressRing";
 import { DONATION_CONFIG } from "../lib/app-config";
 import { describeDownloadIssues } from "../lib/outcome";
 import type { ProcessStatus } from "../state/wizard-reducer";
-import type { DownloadOutcome, ExportFormat } from "../types/contracts";
+import type { DownloadOutcome, ExportFormat, SourceType } from "../types/contracts";
 
 // 复用样式常量 - 避免每次渲染创建新对象
 const riskWarningStyle: React.CSSProperties = {
@@ -66,7 +66,7 @@ interface StepProcessingProps {
   onContinueExport: () => void;
   onOpenOutputDir: () => void;
   onAnalyze: () => void;
-  sourceType: "profile" | "favorites";
+  sourceType: SourceType;
 }
 
 

@@ -5,8 +5,11 @@ import type {
   ExportFormat,
   PostFilter,
   ProgressPhase,
+  RecentTarget,
   SourceType,
 } from "../types/contracts";
+import { MAX_RECENT_TARGETS, type SavedSettings } from "../lib/local-storage";
+import { todayYmd } from "../lib/date";
 
 function sameBackup(left: BackupMeta, right: BackupMeta): boolean {
   return (
@@ -20,15 +23,6 @@ function sameBackup(left: BackupMeta, right: BackupMeta): boolean {
     && left.start_timestamp === right.start_timestamp
     && left.end_timestamp === right.end_timestamp
   );
-}
-
-// Get today's date in YYYY-MM-DD format for the default end date
-function getTodayDate(): string {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 export type ProcessStatus = "idle" | "downloading" | "downloaded" | "exporting" | "done" | "cancelled" | "error";
@@ -61,6 +55,10 @@ export interface WizardState {
   sourceType: SourceType;
   /** The finished backup in the chosen directory, when it is the current target's. */
   existingBackup: BackupMeta | null;
+  /** The blogger the address field names, as Weibo says. `null` until it was looked up. */
+  resolvedAuthor: { uid: string; screenName: string } | null;
+  /** The bloggers backed up most recently, newest first. Kept between runs. */
+  recentTargets: RecentTarget[];
   /** The user asked for a download from the first page instead of an update of `existingBackup`. */
   freshDownload: boolean;
   /** The export screen is showing `existingBackup`, not a download that has just happened. */
@@ -84,7 +82,7 @@ export const INITIAL_STATE: WizardState = {
   includeImages: true,
   downloadRange: "all",
   dateStart: "",
-  dateEnd: getTodayDate(),
+  dateEnd: todayYmd(),
   ignoreDeleted: true,
   minTextLength: 20,
   exportedFormats: [],
@@ -100,6 +98,8 @@ export const INITIAL_STATE: WizardState = {
   existingBackup: null,
   freshDownload: false,
   viewingExisting: false,
+  resolvedAuthor: null,
+  recentTargets: [],
 };
 
 export type WizardAction =
@@ -122,6 +122,10 @@ export type WizardAction =
   | { type: "MARK_EXPORTED"; format: ExportFormat }
   | { type: "SET_OUTPUT_DIR"; dir: string }
   | { type: "SET_SOURCE_TYPE"; sourceType: SourceType }
+  | { type: "RESTORE_PREFERENCES"; settings: SavedSettings; recentTargets: RecentTarget[] }
+  | { type: "SET_RESOLVED_AUTHOR"; uid: string; screenName: string }
+  | { type: "ADD_RECENT_TARGET"; uid: string; screenName: string }
+  | { type: "REMOVE_RECENT_TARGET"; uid: string }
   | { type: "START_PROCESSING" }
   | { type: "UPDATE_PROGRESS"; phase: ProgressPhase; current: number; total: number; message: string }
   | { type: "DOWNLOAD_COMPLETE"; outcome?: DownloadOutcome }
@@ -247,6 +251,36 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
     case "SET_SOURCE_TYPE":
       return { ...state, sourceType: action.sourceType };
 
+    case "RESTORE_PREFERENCES": {
+      // Only what was saved is restored; a setting that is missing keeps its default.
+      const s = action.settings;
+      return {
+        ...state,
+        postFilter: s.postFilter ?? state.postFilter,
+        includeImages: s.includeImages ?? state.includeImages,
+        downloadRange: s.downloadRange ?? state.downloadRange,
+        ignoreDeleted: s.ignoreDeleted ?? state.ignoreDeleted,
+        minTextLength: s.minTextLength ?? state.minTextLength,
+        outputDir: s.outputDir || state.outputDir,
+        recentTargets: action.recentTargets,
+      };
+    }
+
+    case "SET_RESOLVED_AUTHOR":
+      return { ...state, resolvedAuthor: { uid: action.uid, screenName: action.screenName } };
+
+    case "ADD_RECENT_TARGET":
+      return {
+        ...state,
+        recentTargets: [
+          { uid: action.uid, screenName: action.screenName || action.uid },
+          ...state.recentTargets.filter((item) => item.uid !== action.uid),
+        ].slice(0, MAX_RECENT_TARGETS),
+      };
+
+    case "REMOVE_RECENT_TARGET":
+      return { ...state, recentTargets: state.recentTargets.filter((item) => item.uid !== action.uid) };
+
     case "START_PROCESSING":
       return {
         ...state,
@@ -352,6 +386,7 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
       // make a new state, or the inspection would never settle.
       const current = state.existingBackup;
       const next = action.backup;
+      if (!current && !next) return state;
       if (current && next && sameBackup(current, next)) {
         return state;
       }
