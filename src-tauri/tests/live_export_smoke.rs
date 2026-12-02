@@ -12,11 +12,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::TimeZone;
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::Manager;
+use wecun_lib::models::ExportFormat;
 use wecun_lib::models::{DateRange, DownloadRequest, PostFilter, SourceType};
 use wecun_lib::services::cache;
-use wecun_lib::services::export_markdown::MarkdownExportService;
-use wecun_lib::services::pipeline::DownloadService;
-use wecun_lib::services::weibo_api::SavedSession;
+use wecun_lib::services::export;
+use wecun_lib::services::pipeline;
+use wecun_lib::services::weibo::SavedSession;
 use wecun_lib::state::AppState;
 
 fn create_app() -> tauri::App<tauri::test::MockRuntime> {
@@ -88,8 +89,7 @@ async fn live_session_exports_real_long_post_content() {
         fresh: false,
     };
 
-    DownloadService::new()
-        .run(&request, state.inner(), &handle)
+    pipeline::run(&request, state.inner(), &handle)
         .await
         .expect("live export smoke test failed");
 
@@ -102,10 +102,14 @@ async fn live_session_exports_real_long_post_content() {
         "expected cached posts to include at least one item"
     );
 
-    MarkdownExportService::new()
-        .export(&bundle.posts, &output_dir_str, &bundle.export_context, true)
-        .await
-        .expect("markdown export failed");
+    export::export_posts(
+        &bundle.posts,
+        &output_dir_str,
+        &bundle.export_context,
+        ExportFormat::MarkdownSingle,
+    )
+    .await
+    .expect("markdown export failed");
 
     let exported = fs::read_dir(&output_dir)
         .expect("output dir")

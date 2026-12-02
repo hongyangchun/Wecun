@@ -1,5 +1,5 @@
 use wecun_lib::models::RawSearchProfile;
-use wecun_lib::services::downloader::normalize_raw_post_for_export;
+use wecun_lib::services::post::normalize_raw_post_for_export;
 
 fn load_fixture() -> RawSearchProfile {
     serde_json::from_str(include_str!("fixtures/search_profile_page.json")).unwrap()

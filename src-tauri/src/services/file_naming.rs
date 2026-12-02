@@ -1,3 +1,7 @@
+use crate::services::post::parse_weibo_datetime;
+
+use crate::models::ExportContext;
+
 use std::collections::HashSet;
 
 pub fn sanitize_filename(input: &str) -> String {
@@ -76,54 +80,19 @@ pub fn unified_export_filename(
 /// Input: "2024-01-01至2024-12-31" or "全部时间"
 /// Output: "2024-01-01-2024-12-31" or "all-time"
 pub fn format_date_range_for_filename(date_range_label: &str) -> String {
-    if date_range_label == "全部时间" {
-        return "全部时间".to_string();
+    if date_range_label == ExportContext::ALL_TIME_LABEL {
+        return date_range_label.to_string();
     }
     // Convert "2024-01-01至2024-12-31" to "2024-01-01-2024-12-31"
     date_range_label.replace("至", "-")
 }
 
+/// `YYYY-MM-DD` from a post's date, or "unknown" when it cannot be read. Used for image and
+/// Obsidian file names, so a backup made by an earlier version keeps its names.
 pub fn parse_date_prefix(created_at: &str) -> String {
-    if let Some(prefix) = created_at.get(..10) {
-        if prefix.as_bytes().get(4) == Some(&b'-') && prefix.as_bytes().get(7) == Some(&b'-') {
-            return prefix.to_string();
-        }
-    }
-
-    let months = [
-        ("Jan", "01"),
-        ("Feb", "02"),
-        ("Mar", "03"),
-        ("Apr", "04"),
-        ("May", "05"),
-        ("Jun", "06"),
-        ("Jul", "07"),
-        ("Aug", "08"),
-        ("Sep", "09"),
-        ("Oct", "10"),
-        ("Nov", "11"),
-        ("Dec", "12"),
-    ];
-
-    let parts: Vec<&str> = created_at.split_whitespace().collect();
-    if parts.len() >= 5 {
-        let month_str = parts[1];
-        let day = parts[2];
-        let year = if parts.len() >= 6 { parts[5] } else { "2024" };
-
-        for (abbr, num) in &months {
-            if month_str.starts_with(abbr) {
-                let day_padded = if day.len() == 1 {
-                    format!("0{day}")
-                } else {
-                    day.to_string()
-                };
-                return format!("{year}-{num}-{day_padded}");
-            }
-        }
-    }
-
-    "unknown".to_string()
+    parse_weibo_datetime(created_at)
+        .map(|date_time| date_time.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 fn normalize_title_hint(input: &str) -> String {
@@ -138,4 +107,66 @@ fn normalize_title_hint(input: &str) -> String {
 
 fn truncate_chars(input: &str, limit: usize) -> String {
     input.chars().take(limit).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_date_shape_weibo_writes_gives_the_same_day_prefix() {
+        assert_eq!(
+            parse_date_prefix("Wed Mar 19 09:53:32 +0800 2014"),
+            "2014-03-19"
+        );
+        assert_eq!(parse_date_prefix("2024-03-19 09:53:32"), "2024-03-19");
+        assert_eq!(parse_date_prefix("2024-03-19"), "2024-03-19");
+        assert_eq!(parse_date_prefix(" sometime "), "unknown");
+    }
+
+    #[test]
+    fn file_names_are_safe_and_unique() {
+        assert_eq!(sanitize_filename("a<b>:c/d\\e|f?*\"g"), "a_b__c_d_e_f___g");
+        assert_eq!(sanitize_filename("  ...  "), "unnamed");
+        assert_eq!(
+            post_filename("2024-03-19 09:53:32", "Oabc", "jpg"),
+            "2024-03-19_Oabc.jpg"
+        );
+        assert_eq!(
+            obsidian_post_filename("2024-03-19 09:53:32", "  第一段 话 ", "md"),
+            "2024-03-19-第一段话.md",
+            "whitespace is dropped from the title"
+        );
+        assert_eq!(
+            obsidian_post_filename("bad date", "", "md"),
+            "unknown-微博.md"
+        );
+        assert_eq!(
+            unified_export_filename("测试用户", "微博备份", "2024-01-01-2024-01-31", "html"),
+            "测试用户_微博备份_2024-01-01-2024-01-31.html"
+        );
+    }
+
+    #[test]
+    fn colliding_names_get_a_counter_before_the_extension() {
+        assert_eq!(
+            dedupe_filenames(&[
+                "a.md".to_string(),
+                "a.md".to_string(),
+                "a_1.md".to_string(),
+                "b".to_string(),
+                "b".to_string()
+            ]),
+            ["a.md", "a_1.md", "a_1_1.md", "b", "b_1"]
+        );
+    }
+
+    #[test]
+    fn the_date_label_keeps_its_wording_in_file_names() {
+        assert_eq!(
+            format_date_range_for_filename("2024-01-01至2024-01-31"),
+            "2024-01-01-2024-01-31"
+        );
+        assert_eq!(format_date_range_for_filename("全部时间"), "全部时间");
+    }
 }

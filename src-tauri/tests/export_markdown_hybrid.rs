@@ -1,5 +1,5 @@
 use wecun_lib::models::{ExportContext, WeiboImage, WeiboPost};
-use wecun_lib::services::export_markdown::MarkdownExportService;
+use wecun_lib::services::export::markdown::{export_per_post, export_single};
 use wecun_lib::services::file_naming::{format_date_range_for_filename, unified_export_filename};
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -66,10 +66,9 @@ fn single_export_path(dir: &std::path::Path) -> std::path::PathBuf {
 #[tokio::test]
 async fn markdown_export_preserves_link_targets() {
     let dir = temp_dir("links");
-    let svc = MarkdownExportService::new();
     let posts = vec![linked_post()];
 
-    svc.export_single(
+    export_single(
         &posts,
         &dir,
         &ExportContext {
@@ -87,10 +86,9 @@ async fn markdown_export_preserves_link_targets() {
 #[tokio::test]
 async fn markdown_export_preserves_rich_html_formatting() {
     let dir = temp_dir("rich-formatting");
-    let svc = MarkdownExportService::new();
     let posts = vec![rich_html_post()];
 
-    svc.export_single(
+    export_single(
         &posts,
         &dir,
         &ExportContext {
@@ -112,10 +110,9 @@ async fn markdown_export_preserves_rich_html_formatting() {
 #[tokio::test]
 async fn markdown_export_time_link_appears_above_body() {
     let dir = temp_dir("time-link");
-    let svc = MarkdownExportService::new();
     let posts = vec![linked_post()];
 
-    svc.export_single(
+    export_single(
         &posts,
         &dir,
         &ExportContext {
@@ -137,10 +134,9 @@ async fn markdown_export_time_link_appears_above_body() {
 #[tokio::test]
 async fn per_post_export_writes_index_file() {
     let dir = temp_dir("index");
-    let svc = MarkdownExportService::new();
     let posts = vec![linked_post()];
 
-    svc.export_per_post(
+    export_per_post(
         &posts,
         &dir,
         &ExportContext {
@@ -157,10 +153,9 @@ async fn per_post_export_writes_index_file() {
 #[tokio::test]
 async fn per_post_export_uses_parent_relative_image_paths() {
     let dir = temp_dir("relative-images");
-    let svc = MarkdownExportService::new();
     let posts = vec![linked_post()];
 
-    svc.export_per_post(
+    export_per_post(
         &posts,
         &dir,
         &ExportContext {
@@ -188,10 +183,9 @@ async fn per_post_export_uses_parent_relative_image_paths() {
 #[tokio::test]
 async fn per_post_export_writes_obsidian_frontmatter() {
     let dir = temp_dir("frontmatter");
-    let svc = MarkdownExportService::new();
     let posts = vec![linked_post()];
 
-    svc.export_per_post(
+    export_per_post(
         &posts,
         &dir,
         &ExportContext {
@@ -221,10 +215,9 @@ async fn per_post_export_writes_obsidian_frontmatter() {
 #[tokio::test]
 async fn per_post_export_uses_time_and_text_filename() {
     let dir = temp_dir("filename");
-    let svc = MarkdownExportService::new();
     let posts = vec![linked_post()];
 
-    svc.export_per_post(
+    export_per_post(
         &posts,
         &dir,
         &ExportContext {
@@ -255,7 +248,6 @@ async fn per_post_export_uses_time_and_text_filename() {
 #[tokio::test]
 async fn per_post_export_dedupes_colliding_filenames() {
     let dir = temp_dir("dedupe-filenames");
-    let svc = MarkdownExportService::new();
     let mut post1 = linked_post();
     post1.mblogid = "Odup1".to_string();
     post1.text = "<p>转发微博</p>".to_string();
@@ -263,7 +255,7 @@ async fn per_post_export_dedupes_colliding_filenames() {
     post2.mblogid = "Odup2".to_string();
     post2.text = "<p>转发微博</p>".to_string();
 
-    svc.export_per_post(
+    export_per_post(
         &[post1, post2],
         &dir,
         &ExportContext {
@@ -292,13 +284,12 @@ async fn per_post_export_dedupes_colliding_filenames() {
 #[tokio::test]
 async fn markdown_export_renders_repost_text() {
     let dir = temp_dir("repost-text");
-    let svc = MarkdownExportService::new();
     let mut post = linked_post();
     post.is_repost = true;
     post.repost_user = Some("原作者".to_string());
     post.repost_text = Some("<p>被转发的原微博正文</p>".to_string());
 
-    svc.export_single(
+    export_single(
         &[post],
         &dir,
         &ExportContext {

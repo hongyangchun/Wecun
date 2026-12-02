@@ -10,11 +10,30 @@ pub struct ExportContext {
     pub type_label: String,
 }
 
+impl ExportContext {
+    /// What a backup of one blogger is called, in file names and headings.
+    pub const PROFILE_TYPE_LABEL: &'static str = "微博备份";
+    /// What a backup of the signed-in account's favorites is called.
+    pub const FAVORITES_TYPE_LABEL: &'static str = "收藏微博";
+    /// The date label of a backup that has no date window.
+    pub const ALL_TIME_LABEL: &'static str = "全部时间";
+    /// Favorites belong to the signed-in account, so exports are filed under this name.
+    pub const FAVORITES_AUTHOR: &'static str = "我的收藏";
+    /// When no post names an author.
+    pub const DEFAULT_AUTHOR: &'static str = "微博用户";
+
+    /// Whether this backup is the account's favorites. The label is what the cache stores, so it
+    /// is what tells the two kinds apart.
+    pub fn is_favorites(&self) -> bool {
+        self.type_label == Self::FAVORITES_TYPE_LABEL
+    }
+}
+
 impl Default for ExportContext {
     fn default() -> Self {
         Self {
-            date_range_label: "全部时间".to_string(),
-            type_label: "微博备份".to_string(),
+            date_range_label: Self::ALL_TIME_LABEL.to_string(),
+            type_label: Self::PROFILE_TYPE_LABEL.to_string(),
         }
     }
 }

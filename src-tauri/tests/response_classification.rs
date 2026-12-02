@@ -1,5 +1,5 @@
 use reqwest::StatusCode;
-use wecun_lib::services::weibo_api::is_auth_invalid_response;
+use wecun_lib::services::weibo::is_auth_invalid_response;
 use wecun_lib::state::AppState;
 
 #[test]

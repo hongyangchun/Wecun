@@ -2,16 +2,16 @@
 
 pub mod commands;
 pub mod error;
+pub mod events;
 pub mod models;
 pub mod services;
 pub mod state;
 pub mod utils;
 
 use commands::{
-    analyze_profile, cancel_download, clear_ai_key, clear_saved_cookie_cmd, export_posts,
-    export_profile, get_current_user_info, get_log_dir, get_saved_cookie, get_saved_session,
-    inspect_backup, lookup_user_info, open_login_window, set_ai_key, set_cookie_cmd,
-    start_download,
+    analyze_profile, cancel_download, clear_ai_key, clear_saved_cookie, export_posts,
+    export_profile, get_current_user_info, get_log_dir, get_saved_session, inspect_backup,
+    lookup_user_info, open_login_window, set_ai_key, set_cookie, start_download,
 };
 use state::AppState;
 
@@ -66,22 +66,21 @@ pub fn run() {
         })
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
-            start_download,
-            cancel_download,
-            export_posts,
             analyze_profile,
-            export_profile,
-            open_login_window,
-            get_saved_cookie,
-            get_saved_session,
-            get_current_user_info,
-            lookup_user_info,
-            clear_saved_cookie_cmd,
-            set_cookie_cmd,
-            get_log_dir,
-            inspect_backup,
-            set_ai_key,
+            cancel_download,
             clear_ai_key,
+            clear_saved_cookie,
+            export_posts,
+            export_profile,
+            get_current_user_info,
+            get_log_dir,
+            get_saved_session,
+            inspect_backup,
+            lookup_user_info,
+            open_login_window,
+            set_ai_key,
+            set_cookie,
+            start_download,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

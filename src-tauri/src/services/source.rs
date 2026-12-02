@@ -17,12 +17,11 @@ pub trait WeiboSource: Send + Sync {
         page: i64,
     ) -> impl Future<Output = Result<(Vec<RawPost>, i64), AppError>> + Send;
 
-    /// One page of the signed-in account's favorites.
+    /// One page of the signed-in account's favorites. Favorites have no date range: the walk
+    /// keeps pages until Weibo returns none.
     fn fetch_favorites_page(
         &self,
         page: i64,
-        starttime: Option<i64>,
-        endtime: Option<i64>,
     ) -> impl Future<Output = Result<(Vec<RawPost>, i64), AppError>> + Send;
 
     /// The full text of a long post, or `None` when Weibo answers but the post has no long text.

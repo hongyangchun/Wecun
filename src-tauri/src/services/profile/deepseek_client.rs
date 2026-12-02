@@ -1,3 +1,6 @@
+//! The optional AI reading of a blogger's posts, through DeepSeek's chat API with a key the
+//! user brings. Nothing is sent unless the user saved a key in the app.
+
 use std::time::Duration;
 
 use reqwest::Client;
@@ -114,12 +117,12 @@ const SYSTEM_PROMPT: &str = r#"你是一名擅长做社交媒体人物画像的�
    - 情感类：情绪表达、心理状态相关
 9. 只返回 JSON 对象本身。"#;
 
-pub struct GlmClient {
+pub struct DeepSeekClient {
     client: Client,
     api_key: String,
 }
 
-impl GlmClient {
+impl DeepSeekClient {
     /// `api_key` is the user's DeepSeek key. Without one there is no AI analysis.
     pub fn new(api_key: String) -> Self {
         let client = Client::builder()
@@ -175,14 +178,14 @@ impl GlmClient {
     }
 
     async fn call_api(&self, content: &str) -> Result<String, String> {
-        let request = GlmRequest {
+        let request = ChatCompletionRequest {
             model: MODEL.to_string(),
             messages: vec![
-                GlmMessage {
+                ChatMessage {
                     role: "system".to_string(),
                     content: SYSTEM_PROMPT.to_string(),
                 },
-                GlmMessage {
+                ChatMessage {
                     role: "user".to_string(),
                     content: content.to_string(),
                 },
@@ -212,7 +215,7 @@ impl GlmClient {
             return Err(format!("AI 接口返回错误 ({status}): {body}"));
         }
 
-        let parsed: GlmResponse =
+        let parsed: ChatCompletionResponse =
             serde_json::from_str(&body).map_err(|error| format!("解析 AI 响应失败: {error}"))?;
 
         parsed
@@ -248,9 +251,9 @@ fn normalize_json_response(content: &str) -> String {
 }
 
 #[derive(Debug, Serialize)]
-struct GlmRequest {
+struct ChatCompletionRequest {
     model: String,
-    messages: Vec<GlmMessage>,
+    messages: Vec<ChatMessage>,
     temperature: f32,
     /// Asks for a JSON object straight away, instead of JSON inside a Markdown code block.
     response_format: JsonMode,
@@ -263,17 +266,17 @@ struct JsonMode {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct GlmMessage {
+struct ChatMessage {
     role: String,
     content: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct GlmResponse {
-    choices: Vec<GlmChoice>,
+struct ChatCompletionResponse {
+    choices: Vec<ChatChoice>,
 }
 
 #[derive(Debug, Deserialize)]
-struct GlmChoice {
-    message: GlmMessage,
+struct ChatChoice {
+    message: ChatMessage,
 }

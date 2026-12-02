@@ -1,4 +1,6 @@
-use std::path::Path;
+//! The profile report as one Markdown file next to the backup.
+
+use std::path::{Path, PathBuf};
 
 use tokio::fs;
 
@@ -7,48 +9,36 @@ use crate::services::cache;
 use crate::services::file_naming::sanitize_filename;
 use crate::services::profile::models::ProfileResult;
 
-pub struct ProfileExportService;
+use super::yaml_escape;
+use crate::models::ExportContext;
 
-impl ProfileExportService {
-    pub fn new() -> Self {
-        Self
-    }
+/// Writes `{author}_画像分析.md` into the backup's directory and returns its path. The author is
+/// read from the backup, since the analysis result may not carry one.
+pub async fn export(output_dir: &str, profile: &ProfileResult) -> Result<PathBuf, AppError> {
+    let bundle = cache::load_cache_bundle(output_dir).await?;
+    let first_post = bundle
+        .posts
+        .first()
+        .ok_or_else(|| AppError::ApiError("没有可导出的微博数据".to_string()))?;
 
-    pub async fn export(
-        &self,
-        output_dir: &str,
-        profile: &ProfileResult,
-    ) -> Result<String, AppError> {
-        let bundle = cache::load_cache_bundle(output_dir).await?;
-        let first_post = bundle
-            .posts
-            .first()
-            .ok_or_else(|| AppError::ApiError("没有可导出的微博数据".to_string()))?;
+    let screen_name = match first_post.author.trim() {
+        "" => ExportContext::DEFAULT_AUTHOR,
+        author => author,
+    };
+    let uid = extract_uid_from_source_url(&first_post.source_url);
 
-        let screen_name = if first_post.author.trim().is_empty() {
-            "微博用户"
-        } else {
-            first_post.author.trim()
-        };
-        let uid = extract_uid_from_source_url(&first_post.source_url);
+    let target_dir = Path::new(output_dir);
+    fs::create_dir_all(target_dir).await.map_err(AppError::Io)?;
 
-        let target_dir = Path::new(output_dir);
-        fs::create_dir_all(target_dir).await.map_err(AppError::Io)?;
+    let profile_path = target_dir.join(format!("{}_画像分析.md", sanitize_filename(screen_name)));
+    fs::write(
+        &profile_path,
+        build_profile_analysis_markdown(screen_name, &uid, profile),
+    )
+    .await
+    .map_err(AppError::Io)?;
 
-        // Sanitize filename for filesystem compatibility
-        let safe_screen_name = sanitize_filename(screen_name);
-        let file_name = format!("{}_画像分析.md", safe_screen_name);
-        let profile_path = target_dir.join(&file_name);
-
-        fs::write(
-            &profile_path,
-            build_profile_analysis_markdown(screen_name, &uid, profile),
-        )
-        .await
-        .map_err(AppError::Io)?;
-
-        Ok(profile_path.to_string_lossy().to_string())
-    }
+    Ok(profile_path)
 }
 
 fn build_profile_analysis_markdown(
@@ -190,7 +180,7 @@ fn build_profile_analysis_markdown(
     } else {
         content.push_str("- 待 AI 分析补充兴趣偏好信息。\n");
     }
-    content.push_str("\n");
+    content.push('\n');
 
     content.push_str("## 价值观倾向\n\n");
     content.push_str(&format!(
@@ -246,7 +236,7 @@ fn build_profile_analysis_markdown(
         deep.map(|value| format!("{:.1}/100", value.sentiment.happiness_index))
             .unwrap_or_else(|| "待 AI 分析补充".to_string())
     ));
-    content.push_str("\n");
+    content.push('\n');
 
     content.push_str("---\n\n");
     content.push_str("*本报告由微存 Wecun 生成，基于微博内容的AI推测分析，仅供参考。*\n");
@@ -273,10 +263,6 @@ fn format_string_list(items: &[String], fallback: &str) -> String {
     } else {
         items.join("、")
     }
-}
-
-fn yaml_escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 fn fallback_text<'a>(value: &'a str, fallback: &'a str) -> &'a str {

@@ -1,5 +1,5 @@
 use wecun_lib::models::{ExportContext, WeiboImage, WeiboPost};
-use wecun_lib::services::export_markdown::MarkdownExportService;
+use wecun_lib::services::export::markdown::{export_per_post, export_single};
 use wecun_lib::services::file_naming::{format_date_range_for_filename, unified_export_filename};
 
 fn sample_posts() -> Vec<WeiboPost> {
@@ -28,9 +28,7 @@ async fn test_markdown_single() {
     let posts = sample_posts();
     let dir = std::env::temp_dir().join("weibo_test_single");
     std::fs::create_dir_all(&dir).unwrap();
-
-    let svc = MarkdownExportService::new();
-    svc.export_single(
+    export_single(
         &posts,
         &dir,
         &ExportContext {
@@ -63,9 +61,7 @@ async fn test_markdown_per_post() {
     let posts = sample_posts();
     let dir = std::env::temp_dir().join("weibo_test_multi");
     std::fs::create_dir_all(&dir).unwrap();
-
-    let svc = MarkdownExportService::new();
-    svc.export_per_post(
+    export_per_post(
         &posts,
         &dir,
         &ExportContext {
