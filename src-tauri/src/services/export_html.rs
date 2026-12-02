@@ -12,13 +12,42 @@ fn html_sanitizer() -> &'static ammonia::Builder<'static> {
     static BUILDER: OnceLock<ammonia::Builder<'static>> = OnceLock::new();
     BUILDER.get_or_init(|| {
         let allowed_tags = HashSet::from([
-            "a", "b", "blockquote", "br", "code", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6",
-            "hr", "i", "img", "li", "ol", "p", "pre", "span", "strong", "table", "tbody", "td",
-            "th", "thead", "tr", "ul",
+            "a",
+            "b",
+            "blockquote",
+            "br",
+            "code",
+            "div",
+            "em",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "hr",
+            "i",
+            "img",
+            "li",
+            "ol",
+            "p",
+            "pre",
+            "span",
+            "strong",
+            "table",
+            "tbody",
+            "td",
+            "th",
+            "thead",
+            "tr",
+            "ul",
         ]);
         let tag_attributes = HashMap::from([
             ("a", HashSet::from(["href", "title"])),
-            ("img", HashSet::from(["src", "alt", "title", "width", "height"])),
+            (
+                "img",
+                HashSet::from(["src", "alt", "title", "width", "height"]),
+            ),
             ("th", HashSet::from(["colspan", "rowspan"])),
             ("td", HashSet::from(["colspan", "rowspan"])),
         ]);
@@ -53,20 +82,27 @@ impl HtmlExportService {
         let author_name = if export_context.type_label == "收藏微博" {
             "我的收藏"
         } else {
-            posts.first()
+            posts
+                .first()
                 .map(|p| p.author.as_str())
                 .unwrap_or("微博用户")
         };
 
         let html = self.render(posts, author_name, export_context);
         let date_part = format_date_range_for_filename(&export_context.date_range_label);
-        let filename = unified_export_filename(author_name, &export_context.type_label, &date_part, "html");
+        let filename =
+            unified_export_filename(author_name, &export_context.type_label, &date_part, "html");
         let dest = output_dir.join(filename);
         fs::write(&dest, html).await.map_err(AppError::Io)?;
         Ok(())
     }
 
-    fn render(&self, posts: &[WeiboPost], author_name: &str, export_context: &ExportContext) -> String {
+    fn render(
+        &self,
+        posts: &[WeiboPost],
+        author_name: &str,
+        export_context: &ExportContext,
+    ) -> String {
         let mut html = String::with_capacity(64 * 1024);
 
         let title = if export_context.type_label == "收藏微博" {
@@ -77,22 +113,21 @@ impl HtmlExportService {
 
         html.push_str("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n");
         html.push_str("<meta charset=\"UTF-8\">\n");
-        html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n");
-        html.push_str(&format!(
-            "<title>{}</title>\n",
-            html_escape(&title)
-        ));
+        html.push_str(
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n",
+        );
+        html.push_str(&format!("<title>{}</title>\n", html_escape(&title)));
         html.push_str("<style>\n");
         html.push_str(CSS);
         html.push_str("\n</style>\n");
         html.push_str("</head>\n<body>\n<div class=\"container\">\n");
 
         html.push_str("<header>\n");
+        html.push_str(&format!("<h1>{}</h1>\n", html_escape(&title)));
         html.push_str(&format!(
-            "<h1>{}</h1>\n",
-            html_escape(&title)
+            "<p class=\"subtitle\">共 {} 条微博</p>\n",
+            posts.len()
         ));
-        html.push_str(&format!("<p class=\"subtitle\">共 {} 条微博</p>\n", posts.len()));
         html.push_str("</header>\n");
 
         for post in posts {
@@ -184,9 +219,12 @@ fn sanitize_html_content(html: &str) -> String {
         .replace("<br><br>", "</p><p>");
 
     // Don't wrap content that already has block-level structure
-    let has_structure = preprocessed.contains("<p>") || preprocessed.contains("<div>")
-        || preprocessed.contains("<blockquote>") || preprocessed.contains("<ul")
-        || preprocessed.contains("<ol") || preprocessed.contains("<h");
+    let has_structure = preprocessed.contains("<p>")
+        || preprocessed.contains("<div>")
+        || preprocessed.contains("<blockquote>")
+        || preprocessed.contains("<ul")
+        || preprocessed.contains("<ol")
+        || preprocessed.contains("<h");
 
     let content_to_clean = if has_structure {
         preprocessed
@@ -586,7 +624,10 @@ mod tests {
         let result = sanitize_html_content(html);
         assert!(result.contains("<a"), "Should preserve <a> tag");
         assert!(result.contains("href="), "Should preserve href attribute");
-        assert!(result.contains("https://example.com"), "Should preserve URL");
+        assert!(
+            result.contains("https://example.com"),
+            "Should preserve URL"
+        );
     }
 
     #[test]
@@ -608,7 +649,10 @@ mod tests {
         let html = service.render(&posts, "测试用户", &export_context);
 
         assert!(html.contains("<title>"), "Should contain title tag");
-        assert!(html.contains("测试用户 的微博导出"), "Should contain author in title");
+        assert!(
+            html.contains("测试用户 的微博导出"),
+            "Should contain author in title"
+        );
         assert!(html.contains("<!DOCTYPE html>"), "Should be valid HTML5");
     }
 
@@ -639,7 +683,10 @@ mod tests {
 
         assert!(html.contains("测试微博内容"), "Should contain post text");
         assert!(html.contains("测试用户"), "Should contain author name");
-        assert!(html.contains("Mon Jan 15 12:00:00 +0800 2024"), "Should contain date");
+        assert!(
+            html.contains("Mon Jan 15 12:00:00 +0800 2024"),
+            "Should contain date"
+        );
         assert!(html.contains("发布于 北京"), "Should contain region");
     }
 
@@ -654,7 +701,10 @@ mod tests {
 
         let html = service.render(&posts, "测试用户", &export_context);
 
-        assert!(html.contains("转发自 @原作者"), "Should contain repost info");
+        assert!(
+            html.contains("转发自 @原作者"),
+            "Should contain repost info"
+        );
     }
 
     #[test]
@@ -684,7 +734,10 @@ mod tests {
         let html = service.render(&posts, "测试用户", &export_context);
 
         assert!(html.contains("原文链接"), "Should contain source link text");
-        assert!(html.contains("https://weibo.com/123/link-1"), "Should contain source URL");
+        assert!(
+            html.contains("https://weibo.com/123/link-1"),
+            "Should contain source URL"
+        );
     }
 
     #[test]
@@ -715,7 +768,10 @@ mod tests {
         assert!(html.contains("<style>"), "Should contain style tag");
         assert!(html.contains(".post {"), "Should contain CSS classes");
         assert!(html.contains("@media print"), "Should contain print styles");
-        assert!(html.contains("@media (prefers-color-scheme: dark)"), "Should contain dark mode styles");
+        assert!(
+            html.contains("@media (prefers-color-scheme: dark)"),
+            "Should contain dark mode styles"
+        );
     }
 
     #[test]
@@ -748,7 +804,10 @@ mod tests {
 
         let html = service.render(&posts, "测试用户", &export_context);
 
-        assert!(html.contains("共 3 条微博"), "Should show correct post count");
+        assert!(
+            html.contains("共 3 条微博"),
+            "Should show correct post count"
+        );
         // Should have 3 article elements
         let article_count = html.matches("<article").count();
         assert_eq!(article_count, 3, "Should have 3 article elements");
@@ -771,7 +830,10 @@ mod tests {
                 .as_nanos()
         ));
 
-        service.export(&posts, &temp_dir, &export_context).await.expect("Export should succeed");
+        service
+            .export(&posts, &temp_dir, &export_context)
+            .await
+            .expect("Export should succeed");
 
         // Check that file was created
         let entries: Vec<_> = std::fs::read_dir(&temp_dir).unwrap().collect();
@@ -781,7 +843,10 @@ mod tests {
         let html_file = entries[0].as_ref().unwrap().path();
         let content = std::fs::read_to_string(&html_file).unwrap();
         assert!(content.contains("<!DOCTYPE html>"), "Should be valid HTML");
-        assert!(content.contains("测试微博内容"), "Should contain post content");
+        assert!(
+            content.contains("测试微博内容"),
+            "Should contain post content"
+        );
 
         std::fs::remove_dir_all(&temp_dir).ok();
     }

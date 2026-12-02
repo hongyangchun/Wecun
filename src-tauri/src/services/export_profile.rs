@@ -14,7 +14,11 @@ impl ProfileExportService {
         Self
     }
 
-    pub async fn export(&self, output_dir: &str, profile: &ProfileResult) -> Result<String, AppError> {
+    pub async fn export(
+        &self,
+        output_dir: &str,
+        profile: &ProfileResult,
+    ) -> Result<String, AppError> {
         let bundle = cache::load_cache_bundle(output_dir).await?;
         let first_post = bundle
             .posts
@@ -36,19 +40,32 @@ impl ProfileExportService {
         let file_name = format!("{}_画像分析.md", safe_screen_name);
         let profile_path = target_dir.join(&file_name);
 
-        fs::write(&profile_path, build_profile_analysis_markdown(screen_name, &uid, profile))
-            .await
-            .map_err(AppError::Io)?;
+        fs::write(
+            &profile_path,
+            build_profile_analysis_markdown(screen_name, &uid, profile),
+        )
+        .await
+        .map_err(AppError::Io)?;
 
         Ok(profile_path.to_string_lossy().to_string())
     }
 }
 
-fn build_profile_analysis_markdown(screen_name: &str, uid: &str, profile: &ProfileResult) -> String {
+fn build_profile_analysis_markdown(
+    screen_name: &str,
+    uid: &str,
+    profile: &ProfileResult,
+) -> String {
     let deep = profile.deep_profile.as_ref();
-    let top_hashtags = format_ranked_pairs(&profile.content_analysis.top_hashtags, 10, "暂无话题标签");
-    let top_mentions = format_ranked_pairs(&profile.content_analysis.top_mentions, 10, "暂无互动对象");
-    let regions = format_ranked_pairs(&profile.influence_metrics.region_distribution, 10, "暂无地域线索");
+    let top_hashtags =
+        format_ranked_pairs(&profile.content_analysis.top_hashtags, 10, "暂无话题标签");
+    let top_mentions =
+        format_ranked_pairs(&profile.content_analysis.top_mentions, 10, "暂无互动对象");
+    let regions = format_ranked_pairs(
+        &profile.influence_metrics.region_distribution,
+        10,
+        "暂无地域线索",
+    );
 
     let mut content = String::new();
     content.push_str("---\n");
@@ -58,10 +75,22 @@ fn build_profile_analysis_markdown(screen_name: &str, uid: &str, profile: &Profi
     content.push_str(&format!("# {} 的画像分析报告\n\n", screen_name));
 
     content.push_str("## 基础信息\n\n");
-    content.push_str(&format!("- 微博总数：{}\n", profile.basic_stats.total_posts));
-    content.push_str(&format!("- 原创占比：{:.1}%\n", profile.influence_metrics.original_ratio * 100.0));
-    content.push_str(&format!("- 活跃天数：{}\n", profile.basic_stats.total_active_days));
-    content.push_str(&format!("- 最活跃日期：{}\n", fallback_text(&profile.basic_stats.most_active_date, "未知")));
+    content.push_str(&format!(
+        "- 微博总数：{}\n",
+        profile.basic_stats.total_posts
+    ));
+    content.push_str(&format!(
+        "- 原创占比：{:.1}%\n",
+        profile.influence_metrics.original_ratio * 100.0
+    ));
+    content.push_str(&format!(
+        "- 活跃天数：{}\n",
+        profile.basic_stats.total_active_days
+    ));
+    content.push_str(&format!(
+        "- 最活跃日期：{}\n",
+        fallback_text(&profile.basic_stats.most_active_date, "未知")
+    ));
     content.push_str(&format!(
         "- 活跃时段：{:02}:00 - {:02}:59\n",
         profile.basic_stats.active_hours.peak_start, profile.basic_stats.active_hours.peak_end
@@ -134,12 +163,30 @@ fn build_profile_analysis_markdown(screen_name: &str, uid: &str, profile: &Profi
 
     content.push_str("## 兴趣偏好\n\n");
     if let Some(deep) = deep {
-        content.push_str(&format!("- 音乐：{}\n", format_string_list(&deep.interests.music, "暂无明显偏好")));
-        content.push_str(&format!("- 书籍：{}\n", format_string_list(&deep.interests.books, "暂无明显偏好")));
-        content.push_str(&format!("- 电影：{}\n", format_string_list(&deep.interests.movies, "暂无明显偏好")));
-        content.push_str(&format!("- 爱好：{}\n", format_string_list(&deep.interests.hobbies, "暂无明显偏好")));
-        content.push_str(&format!("- 运动：{}\n", format_string_list(&deep.interests.sports, "暂无明显偏好")));
-        content.push_str(&format!("- 食物：{}\n", format_string_list(&deep.interests.food, "暂无明显偏好")));
+        content.push_str(&format!(
+            "- 音乐：{}\n",
+            format_string_list(&deep.interests.music, "暂无明显偏好")
+        ));
+        content.push_str(&format!(
+            "- 书籍：{}\n",
+            format_string_list(&deep.interests.books, "暂无明显偏好")
+        ));
+        content.push_str(&format!(
+            "- 电影：{}\n",
+            format_string_list(&deep.interests.movies, "暂无明显偏好")
+        ));
+        content.push_str(&format!(
+            "- 爱好：{}\n",
+            format_string_list(&deep.interests.hobbies, "暂无明显偏好")
+        ));
+        content.push_str(&format!(
+            "- 运动：{}\n",
+            format_string_list(&deep.interests.sports, "暂无明显偏好")
+        ));
+        content.push_str(&format!(
+            "- 食物：{}\n",
+            format_string_list(&deep.interests.food, "暂无明显偏好")
+        ));
     } else {
         content.push_str("- 待 AI 分析补充兴趣偏好信息。\n");
     }
@@ -212,7 +259,8 @@ fn format_ranked_pairs(items: &[(String, usize)], limit: usize, fallback: &str) 
         return fallback.to_string();
     }
 
-    items.iter()
+    items
+        .iter()
         .take(limit)
         .map(|(value, count)| format!("{}({})", value, count))
         .collect::<Vec<_>>()

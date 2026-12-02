@@ -6,12 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::StatusCode;
-use tauri::{AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 
 use crate::error::AppError;
 use crate::models::{
-    ProgressEvent, ProgressPhase, RawHistoryMap, RawLongText, RawPost, RawSearchProfile, RawFavProfile,
-    RawUserInfo, UserProfile, WeiboImage, WeiboPost,
+    ProgressEvent, ProgressPhase, RawFavProfile, RawHistoryMap, RawLongText, RawPost,
+    RawSearchProfile, RawUserInfo, UserProfile, WeiboImage, WeiboPost,
 };
 use crate::services::source::WeiboSource;
 use crate::state::AppState;
@@ -133,8 +135,12 @@ impl<R: Runtime> WeiboApiClient<R> {
             )));
         }
 
-        serde_json::from_str(&text)
-            .map_err(|e| AppError::Parse(format!("解析 {path} 失败: {e}\nBody: {}", preview_str(&text, 300))))
+        serde_json::from_str(&text).map_err(|e| {
+            AppError::Parse(format!(
+                "解析 {path} 失败: {e}\nBody: {}",
+                preview_str(&text, 300)
+            ))
+        })
     }
 
     /// Send GET request with a specific cookie (doesn't use state cookie).
@@ -172,8 +178,12 @@ impl<R: Runtime> WeiboApiClient<R> {
             )));
         }
 
-        serde_json::from_str(&text)
-            .map_err(|e| AppError::Parse(format!("解析 {path} 失败: {e}\nBody: {}", preview_str(&text, 300))))
+        serde_json::from_str(&text).map_err(|e| {
+            AppError::Parse(format!(
+                "解析 {path} 失败: {e}\nBody: {}",
+                preview_str(&text, 300)
+            ))
+        })
     }
 
     async fn request_with_retry<F, Fut>(
@@ -205,16 +215,17 @@ impl<R: Runtime> WeiboApiClient<R> {
                         return Ok((status, text));
                     }
 
-                    self.emit_retry_progress(
-                        &format!(
-                            "请求 {path} 失败({status}: {})，正在重试({}/{})...",
-                            text.chars().take(50).collect::<String>(),
-                            attempt,
-                            retry_config.max_retries
-                        ),
-                    );
+                    self.emit_retry_progress(&format!(
+                        "请求 {path} 失败({status}: {})，正在重试({}/{})...",
+                        text.chars().take(50).collect::<String>(),
+                        attempt,
+                        retry_config.max_retries
+                    ));
 
-                    if state.sleep_cancellable(retry_delay(&retry_config, attempt)).await {
+                    if state
+                        .sleep_cancellable(retry_delay(&retry_config, attempt))
+                        .await
+                    {
                         return Err(AppError::Cancelled);
                     }
                 }
@@ -228,15 +239,15 @@ impl<R: Runtime> WeiboApiClient<R> {
                         return Err(error);
                     }
 
-                    self.emit_retry_progress(
-                        &format!(
-                            "请求 {path} 网络异常，正在重试({}/{})...",
-                            attempt,
-                            retry_config.max_retries
-                        ),
-                    );
+                    self.emit_retry_progress(&format!(
+                        "请求 {path} 网络异常，正在重试({}/{})...",
+                        attempt, retry_config.max_retries
+                    ));
 
-                    if state.sleep_cancellable(retry_delay(&retry_config, attempt)).await {
+                    if state
+                        .sleep_cancellable(retry_delay(&retry_config, attempt))
+                        .await
+                    {
                         return Err(AppError::Cancelled);
                     }
                 }
@@ -265,7 +276,9 @@ impl<R: Runtime> WeiboApiClient<R> {
 
     fn emit_retry_progress(&self, message: &str) {
         log::warn!("{message}");
-        let _ = self.app.emit("download-progress", retry_progress_event(message));
+        let _ = self
+            .app
+            .emit("download-progress", retry_progress_event(message));
     }
 
     pub async fn get_user_info(&self, uid: &str) -> Result<UserProfile, AppError> {
@@ -278,7 +291,11 @@ impl<R: Runtime> WeiboApiClient<R> {
         })
     }
 
-    pub async fn get_user_info_with_cookie(&self, uid: &str, cookie: &str) -> Result<UserProfile, AppError> {
+    pub async fn get_user_info_with_cookie(
+        &self,
+        uid: &str,
+        cookie: &str,
+    ) -> Result<UserProfile, AppError> {
         let raw: RawUserInfo = self
             .get_json_with_cookie("/ajax/profile/info", &[("uid", uid.to_string())], cookie)
             .await?;
@@ -300,7 +317,10 @@ impl<R: Runtime> WeiboApiClient<R> {
     /// 1. `https://m.weibo.cn/api/config` -> extract `data.uid` -> `/ajax/profile/info?uid={uid}`
     /// 2. `https://weibo.com/` HTML -> extract embedded `$CONFIG` uid -> `/ajax/profile/info?uid={uid}`
     /// 3. Legacy `/ajax/config/info` fallback
-    pub async fn get_current_user_info_with_cookie(&self, cookie: &str) -> Result<UserProfile, AppError> {
+    pub async fn get_current_user_info_with_cookie(
+        &self,
+        cookie: &str,
+    ) -> Result<UserProfile, AppError> {
         if cookie.trim().is_empty() {
             return Err(AppError::NotLoggedIn);
         }
@@ -353,11 +373,19 @@ impl<R: Runtime> WeiboApiClient<R> {
             screen_name: Option<String>,
         }
 
-        if let Ok(resp) = self.get_json_with_cookie::<ConfigResponse>("/ajax/config/info", &[], cookie).await {
+        if let Ok(resp) = self
+            .get_json_with_cookie::<ConfigResponse>("/ajax/config/info", &[], cookie)
+            .await
+        {
             let uid = resp
                 .data
                 .uid
-                .or_else(|| resp.data.user.as_ref().and_then(|u| u.id.map(|id| id.to_string())))
+                .or_else(|| {
+                    resp.data
+                        .user
+                        .as_ref()
+                        .and_then(|u| u.id.map(|id| id.to_string()))
+                })
                 .unwrap_or_default();
             let screen_name = resp
                 .data
@@ -415,7 +443,11 @@ impl<R: Runtime> WeiboApiClient<R> {
             return None;
         }
         match data.uid? {
-            serde_json::Value::String(s) if !s.trim().is_empty() && s.chars().all(|c| c.is_ascii_digit()) => Some(s),
+            serde_json::Value::String(s)
+                if !s.trim().is_empty() && s.chars().all(|c| c.is_ascii_digit()) =>
+            {
+                Some(s)
+            }
             serde_json::Value::Number(n) => Some(n.to_string()),
             _ => None,
         }
@@ -453,10 +485,7 @@ impl<R: Runtime> WeiboApiClient<R> {
         starttime: Option<i64>,
         endtime: Option<i64>,
     ) -> Result<(Vec<RawPost>, i64), AppError> {
-        let mut query = vec![
-            ("uid", uid.to_string()),
-            ("page", page.to_string()),
-        ];
+        let mut query = vec![("uid", uid.to_string()), ("page", page.to_string())];
         if let Some(ts) = starttime {
             query.push(("starttime", ts.to_string()));
         }
@@ -464,12 +493,17 @@ impl<R: Runtime> WeiboApiClient<R> {
             query.push(("endtime", ts.to_string()));
         }
 
-        let raw: RawSearchProfile = self.get_json("/ajax/statuses/searchProfile", &query).await?;
+        let raw: RawSearchProfile = self
+            .get_json("/ajax/statuses/searchProfile", &query)
+            .await?;
 
         let list = raw.data.list.unwrap_or_default();
         let total = raw.data.total.unwrap_or(0);
 
-        log::debug!("profile page {page}: {} posts, Weibo reports {total} in total", list.len());
+        log::debug!(
+            "profile page {page}: {} posts, Weibo reports {total} in total",
+            list.len()
+        );
 
         Ok((list, total))
     }
@@ -535,7 +569,10 @@ impl<R: Runtime> WeiboApiClient<R> {
         let region = raw.region_name.clone();
         let images = Self::parse_images(&raw.pic_infos);
         let uid_for_url = if uid.is_empty() {
-            raw.user.as_ref().map(|u| u.id.to_string()).unwrap_or_else(|| "unknown".to_string())
+            raw.user
+                .as_ref()
+                .map(|u| u.id.to_string())
+                .unwrap_or_else(|| "unknown".to_string())
         } else {
             uid.to_string()
         };
@@ -672,7 +709,11 @@ impl<R: Runtime> WeiboSource for WeiboApiClient<R> {
         WeiboApiClient::<R>::get_user_info(self, uid).await
     }
 
-    async fn fetch_posts_page(&self, uid: &str, page: i64) -> Result<(Vec<RawPost>, i64), AppError> {
+    async fn fetch_posts_page(
+        &self,
+        uid: &str,
+        page: i64,
+    ) -> Result<(Vec<RawPost>, i64), AppError> {
         WeiboApiClient::<R>::fetch_posts_page(self, uid, page, None, None).await
     }
 
@@ -738,7 +779,9 @@ fn should_retry(status: StatusCode, body: &str) -> bool {
 /// HTTP statuses Weibo uses to refuse a request without saying anything about the login.
 fn is_blocked_status(status: StatusCode) -> bool {
     // 429 belongs here too: once the retries are through, it is still throttling.
-    status == StatusCode::FORBIDDEN || status == StatusCode::TOO_MANY_REQUESTS || status.as_u16() == 418
+    status == StatusCode::FORBIDDEN
+        || status == StatusCode::TOO_MANY_REQUESTS
+        || status.as_u16() == 418
 }
 
 pub fn blocked_message(status: StatusCode, path: &str) -> String {
@@ -870,7 +913,8 @@ pub fn is_auth_invalid_response(status: reqwest::StatusCode, body: &str) -> bool
     // This happens when the session cookie is invalid
     if body_lower.contains("<!doctype html")
         && body_lower.contains("window.wbbotdetector")
-        && body_lower.contains("weibo.com/favicon.ico") {
+        && body_lower.contains("weibo.com/favicon.ico")
+    {
         return true;
     }
 
@@ -942,8 +986,14 @@ mod tests {
             remaining_throttle_delay(Duration::from_millis(300), min),
             Some(Duration::from_millis(700))
         );
-        assert_eq!(remaining_throttle_delay(Duration::from_millis(1000), min), None);
-        assert_eq!(remaining_throttle_delay(Duration::from_millis(2500), min), None);
+        assert_eq!(
+            remaining_throttle_delay(Duration::from_millis(1000), min),
+            None
+        );
+        assert_eq!(
+            remaining_throttle_delay(Duration::from_millis(2500), min),
+            None
+        );
     }
 
     #[test]
@@ -962,16 +1012,25 @@ mod tests {
             super::extract_uid_from_weibo_html(r#"{"uid":"1738498871","ok":1}"#).as_deref(),
             Some("1738498871")
         );
-        assert_eq!(super::extract_uid_from_weibo_html("<html>no uid</html>"), None);
+        assert_eq!(
+            super::extract_uid_from_weibo_html("<html>no uid</html>"),
+            None
+        );
     }
 
     #[test]
     fn is_login_redirect_success_matches_desktop_and_mobile_weibo() {
-        assert!(super::is_login_redirect_success("https://weibo.com/u/123456"));
+        assert!(super::is_login_redirect_success(
+            "https://weibo.com/u/123456"
+        ));
         assert!(super::is_login_redirect_success("https://www.weibo.com/"));
         assert!(super::is_login_redirect_success("https://m.weibo.cn/"));
-        assert!(!super::is_login_redirect_success("https://passport.weibo.com/sso/signin?entry=miniblog"));
-        assert!(!super::is_login_redirect_success("https://m.weibo.cn/login"));
+        assert!(!super::is_login_redirect_success(
+            "https://passport.weibo.com/sso/signin?entry=miniblog"
+        ));
+        assert!(!super::is_login_redirect_success(
+            "https://m.weibo.cn/login"
+        ));
     }
 
     #[test]
@@ -986,11 +1045,15 @@ mod tests {
     fn retries_only_transient_http_statuses() {
         assert!(is_retryable_status(reqwest::StatusCode::TOO_MANY_REQUESTS));
         assert!(is_retryable_status(reqwest::StatusCode::BAD_GATEWAY));
-        assert!(is_retryable_status(reqwest::StatusCode::SERVICE_UNAVAILABLE));
+        assert!(is_retryable_status(
+            reqwest::StatusCode::SERVICE_UNAVAILABLE
+        ));
         assert!(!is_retryable_status(reqwest::StatusCode::UNAUTHORIZED));
         // 403 and 418 are how Weibo throttles: worth another try after a pause, unlike a lost login.
         assert!(is_retryable_status(reqwest::StatusCode::FORBIDDEN));
-        assert!(is_retryable_status(reqwest::StatusCode::from_u16(418).unwrap()));
+        assert!(is_retryable_status(
+            reqwest::StatusCode::from_u16(418).unwrap()
+        ));
         assert!(!is_retryable_status(reqwest::StatusCode::BAD_REQUEST));
     }
 
@@ -1000,12 +1063,18 @@ mod tests {
 
         let message = super::blocked_message(forbidden, "/ajax/statuses/longtext");
 
-        assert!(message.contains("403") && message.contains("登录状态没有改变"), "{message}");
+        assert!(
+            message.contains("403") && message.contains("登录状态没有改变"),
+            "{message}"
+        );
         assert!(!message.contains("重新登录"), "{message}");
         assert!(super::is_blocked_status(StatusCode::from_u16(418).unwrap()));
         assert!(!super::is_blocked_status(StatusCode::UNAUTHORIZED));
         assert!(!super::is_blocked_status(StatusCode::OK));
-        assert!(super::is_blocked_status(StatusCode::TOO_MANY_REQUESTS), "still throttled after the retries");
+        assert!(
+            super::is_blocked_status(StatusCode::TOO_MANY_REQUESTS),
+            "still throttled after the retries"
+        );
     }
 
     #[test]
@@ -1013,10 +1082,19 @@ mod tests {
         let forbidden = StatusCode::from_u16(403).unwrap();
         let sign_in_page = r#"<html><head><meta http-equiv=\"refresh\" content=\"0; url='https://passport.weibo.com/sso/signin?retcode=6102'\"/></head></html>"#;
 
-        assert!(super::should_retry(forbidden, r#"{"code":10000,"message":"访问过于频繁"}"#));
-        assert!(super::should_retry(StatusCode::from_u16(418).unwrap(), "<html>访问过于频繁</html>"));
+        assert!(super::should_retry(
+            forbidden,
+            r#"{"code":10000,"message":"访问过于频繁"}"#
+        ));
+        assert!(super::should_retry(
+            StatusCode::from_u16(418).unwrap(),
+            "<html>访问过于频繁</html>"
+        ));
         assert!(super::should_retry(StatusCode::TOO_MANY_REQUESTS, ""));
-        assert!(!super::should_retry(forbidden, sign_in_page), "a 403 that carries the sign-in redirect");
+        assert!(
+            !super::should_retry(forbidden, sign_in_page),
+            "a 403 that carries the sign-in redirect"
+        );
         assert!(!super::should_retry(StatusCode::UNAUTHORIZED, ""));
         assert!(!super::should_retry(StatusCode::BAD_REQUEST, ""));
         assert!(!super::should_retry(StatusCode::OK, ""));
@@ -1042,7 +1120,10 @@ mod tests {
     fn retry_progress_does_not_look_like_a_percentage() {
         let event = super::retry_progress_event("正在重试(1/3)...");
 
-        assert!(matches!(event.phase, crate::models::ProgressPhase::Retrying));
+        assert!(matches!(
+            event.phase,
+            crate::models::ProgressPhase::Retrying
+        ));
 
         assert_eq!(
             (event.current, event.total),
@@ -1248,7 +1329,8 @@ pub async fn open_login_window(app: AppHandle) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
 
     window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed) && !login_completed_close.load(Ordering::SeqCst) {
+        if matches!(event, WindowEvent::Destroyed) && !login_completed_close.load(Ordering::SeqCst)
+        {
             let _ = app_for_close.emit("login-window-closed", "");
         }
     });

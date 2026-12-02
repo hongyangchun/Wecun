@@ -147,7 +147,8 @@ impl GlmClient {
             let step = posts.len() as f64 / max as f64;
             (0..max)
                 .map(|index| {
-                    let sample_index = ((index as f64 * step).floor() as usize).min(posts.len() - 1);
+                    let sample_index =
+                        ((index as f64 * step).floor() as usize).min(posts.len() - 1);
                     &posts[sample_index]
                 })
                 .collect()
@@ -232,7 +233,10 @@ fn format_post_date(created_at: &str) -> String {
 
 fn normalize_json_response(content: &str) -> String {
     let trimmed = content.trim().trim_matches('`').trim();
-    let without_json_prefix = trimmed.strip_prefix("json").map(str::trim).unwrap_or(trimmed);
+    let without_json_prefix = trimmed
+        .strip_prefix("json")
+        .map(str::trim)
+        .unwrap_or(trimmed);
 
     match (
         without_json_prefix.find('{'),

@@ -1,17 +1,19 @@
 use tauri::{Emitter, State};
 
 use crate::error::AppError;
-use crate::models::{DownloadRequest, ExportFormat, ExportRequest, ProgressEvent, ProgressPhase, UserProfile};
-use crate::services::pipeline::{DownloadOutcome, DownloadService};
+use crate::models::{
+    DownloadRequest, ExportFormat, ExportRequest, ProgressEvent, ProgressPhase, UserProfile,
+};
 use crate::services::export_html::HtmlExportService;
 use crate::services::export_markdown::MarkdownExportService;
 use crate::services::export_profile::ProfileExportService;
+use crate::services::pipeline::{DownloadOutcome, DownloadService};
 use crate::services::profile::models::ProfileResult;
-use crate::services::ProfileService;
 use crate::services::weibo_api::{
-    clear_saved_cookie, load_saved_cookie, load_saved_session, open_login_window as weibo_open_login,
-    restore_saved_cookie, save_session_user, SavedSession,
+    clear_saved_cookie, load_saved_cookie, load_saved_session,
+    open_login_window as weibo_open_login, restore_saved_cookie, save_session_user, SavedSession,
 };
+use crate::services::ProfileService;
 use crate::state::AppState;
 use tauri::Manager;
 
@@ -51,7 +53,12 @@ pub async fn start_download(
     let summary = outcome.summary();
     let _ = app.emit(
         "download-progress",
-        ProgressEvent::new(ProgressPhase::Complete, outcome.saved, outcome.saved, &summary),
+        ProgressEvent::new(
+            ProgressPhase::Complete,
+            outcome.saved,
+            outcome.saved,
+            &summary,
+        ),
     );
 
     Ok(outcome)
@@ -63,10 +70,7 @@ pub fn cancel_download(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub async fn export_posts(
-    request: ExportRequest,
-    app: tauri::AppHandle,
-) -> Result<String, String> {
+pub async fn export_posts(request: ExportRequest, app: tauri::AppHandle) -> Result<String, String> {
     let bundle = crate::services::cache::load_cache_bundle(&request.output_dir)
         .await
         .map_err(|e| {
@@ -87,7 +91,12 @@ pub async fn export_posts(
 
     let _ = app.emit(
         "download-progress",
-        ProgressEvent::new(ProgressPhase::Exporting, 1, 1, &format!("正在导出 {}...", format_label(&request.export_format))),
+        ProgressEvent::new(
+            ProgressPhase::Exporting,
+            1,
+            1,
+            &format!("正在导出 {}...", format_label(&request.export_format)),
+        ),
     );
 
     let posts_count = posts.len();
@@ -109,10 +118,18 @@ pub async fn export_posts(
 
     let _ = app.emit(
         "download-progress",
-        ProgressEvent::new(ProgressPhase::Complete, posts_count, posts_count, "导出完成！"),
+        ProgressEvent::new(
+            ProgressPhase::Complete,
+            posts_count,
+            posts_count,
+            "导出完成！",
+        ),
     );
 
-    Ok(format!("导出完成！已生成 {}", format_label(&request.export_format)))
+    Ok(format!(
+        "导出完成！已生成 {}",
+        format_label(&request.export_format)
+    ))
 }
 
 #[tauri::command]
@@ -128,10 +145,7 @@ pub async fn analyze_profile(
 }
 
 #[tauri::command]
-pub async fn export_profile(
-    output_dir: String,
-    profile: ProfileResult,
-) -> Result<String, String> {
+pub async fn export_profile(output_dir: String, profile: ProfileResult) -> Result<String, String> {
     ProfileExportService::new()
         .export(&output_dir, &profile)
         .await

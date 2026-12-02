@@ -114,7 +114,10 @@ impl AppState {
     /// `true` when the running download was stopped while waiting.
     pub async fn wait_for_request_slot(&self) -> bool {
         let wait = {
-            let mut next = self.next_request_at.lock().unwrap_or_else(|e| e.into_inner());
+            let mut next = self
+                .next_request_at
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             // Take the earliest free moment and move the next free one an interval past it, so that
             // callers who arrive while one is waiting each get their own moment.
             let now = Instant::now();
@@ -161,9 +164,15 @@ impl AppState {
 
         // Note the timestamp when a new cookie is set (for grace period during account switching)
         if !cookie.is_empty() {
-            *self.last_cookie_set.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+            *self
+                .last_cookie_set
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         } else {
-            *self.last_cookie_set.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *self
+                .last_cookie_set
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = None;
         }
         // Force refresh the HTTP client only when cookie actually changed
         let mut client_guard = self.http_client.lock().unwrap_or_else(|e| e.into_inner());
@@ -171,11 +180,17 @@ impl AppState {
     }
 
     pub fn get_last_cookie_set_time(&self) -> Option<Instant> {
-        *self.last_cookie_set.lock().unwrap_or_else(|e| e.into_inner())
+        *self
+            .last_cookie_set
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn get_cookie(&self) -> String {
-        self.cookie.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.cookie
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn get_client(&self) -> reqwest::Client {
@@ -213,11 +228,17 @@ mod tests {
 
         let first = Instant::now();
         state.wait_for_request_slot().await;
-        assert!(first.elapsed() < Duration::from_millis(50), "the first request goes straight through");
+        assert!(
+            first.elapsed() < Duration::from_millis(50),
+            "the first request goes straight through"
+        );
 
         let second = Instant::now();
         state.wait_for_request_slot().await;
-        assert!(second.elapsed() >= Duration::from_millis(50), "the next request waits for the interval");
+        assert!(
+            second.elapsed() >= Duration::from_millis(50),
+            "the next request waits for the interval"
+        );
     }
 
     #[test]
@@ -258,7 +279,10 @@ mod tests {
 
         let gaps: Vec<Duration> = sent_at.windows(2).map(|pair| pair[1] - pair[0]).collect();
         for gap in gaps {
-            assert!(gap >= interval / 2, "two requests went out only {gap:?} apart");
+            assert!(
+                gap >= interval / 2,
+                "two requests went out only {gap:?} apart"
+            );
         }
     }
 }

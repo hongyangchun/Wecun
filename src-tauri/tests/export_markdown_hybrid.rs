@@ -19,7 +19,8 @@ fn linked_post() -> WeiboPost {
     WeiboPost {
         mblogid: "Olinked123".to_string(),
         created_at: "Mon Jan 15 12:00:00 +0800 2024".to_string(),
-        text: r#"<p>正文前半段</p><p><a href="https://weibo.com/example">查看原文</a></p>"#.to_string(),
+        text: r#"<p>正文前半段</p><p><a href="https://weibo.com/example">查看原文</a></p>"#
+            .to_string(),
         images: vec![WeiboImage {
             original_url: "https://example.com/img.jpg".to_string(),
             local_path: Some("images/img.jpg".to_string()),
@@ -54,7 +55,12 @@ fn rich_html_post() -> WeiboPost {
 
 fn single_export_path(dir: &std::path::Path) -> std::path::PathBuf {
     let date_part = format_date_range_for_filename("2024-01-01至2024-01-31");
-    dir.join(unified_export_filename("测试用户", "微博备份", &date_part, "md"))
+    dir.join(unified_export_filename(
+        "测试用户",
+        "微博备份",
+        &date_part,
+        "md",
+    ))
 }
 
 #[tokio::test]
@@ -169,7 +175,10 @@ async fn per_post_export_uses_parent_relative_image_paths() {
         .unwrap()
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
-        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md") && path.file_name().and_then(|name| name.to_str()) != Some("index.md"))
+        .find(|path| {
+            path.extension().and_then(|ext| ext.to_str()) == Some("md")
+                && path.file_name().and_then(|name| name.to_str()) != Some("index.md")
+        })
         .unwrap();
 
     let rendered = std::fs::read_to_string(post_file).unwrap();
@@ -197,7 +206,10 @@ async fn per_post_export_writes_obsidian_frontmatter() {
         .unwrap()
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
-        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md") && path.file_name().and_then(|name| name.to_str()) != Some("index.md"))
+        .find(|path| {
+            path.extension().and_then(|ext| ext.to_str()) == Some("md")
+                && path.file_name().and_then(|name| name.to_str()) != Some("index.md")
+        })
         .unwrap();
 
     let rendered = std::fs::read_to_string(post_file).unwrap();
@@ -227,10 +239,16 @@ async fn per_post_export_uses_time_and_text_filename() {
         .unwrap()
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
-        .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md") && path.file_name().and_then(|name| name.to_str()) != Some("index.md"))
+        .find(|path| {
+            path.extension().and_then(|ext| ext.to_str()) == Some("md")
+                && path.file_name().and_then(|name| name.to_str()) != Some("index.md")
+        })
         .unwrap();
 
-    let file_name = post_file.file_name().and_then(|name| name.to_str()).unwrap();
+    let file_name = post_file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap();
     assert!(file_name.starts_with("2024-01-15-正文前半段"));
 }
 
@@ -263,7 +281,11 @@ async fn per_post_export_dedupes_colliding_filenames() {
         .filter(|name| name.ends_with(".md") && name != "index.md")
         .collect();
 
-    assert_eq!(md_files.len(), 2, "colliding titles on same day should not overwrite each other");
+    assert_eq!(
+        md_files.len(),
+        2,
+        "colliding titles on same day should not overwrite each other"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
