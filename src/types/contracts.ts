@@ -1,10 +1,10 @@
 export type PostFilter = "original" | "all";
-export type DownloadRange = "all" | "range" | "limit";
+export type SourceType = "profile" | "favorites";
+export type DownloadRange = "all" | "range";
 export type ExportFormat = "md-single" | "md-obsidian" | "html";
 
 export interface DownloadRequest {
   uid: string;
-  cookie: string;
   filter: PostFilter;
   include_images: boolean;
   date_range: {
@@ -14,8 +14,7 @@ export interface DownloadRequest {
   output_dir: string;
   ignore_deleted: boolean;
   min_text_length: number;
-  limit: number;
-  source_type: "profile" | "favorites";
+  source_type: SourceType;
   /** Download from the first page even when the directory already holds a backup. */
   fresh: boolean;
 }
@@ -28,7 +27,7 @@ export interface ExportRequest {
 /** A finished backup in some directory: what it holds and the rules it was made with. */
 export interface BackupMeta {
   uid: string;
-  source_type: "profile" | "favorites";
+  source_type: SourceType;
   post_count: number;
   author: string;
   filter: PostFilter;
@@ -56,7 +55,6 @@ export interface DownloadOutcome {
 export type ProgressPhase =
   | "FetchingUserInfo"
   | "FetchingPostList"
-  | "FetchingLongText"
   | "DownloadingImages"
   | "Exporting"
   | "Complete"
@@ -71,8 +69,6 @@ export interface ProgressEvent {
   total: number;
   message: string;
 }
-
-export type DownloadStatus = "ready" | "downloading" | "done" | "cancelled" | "error";
 
 export interface ProfileResult {
   authorName?: string | null;
@@ -89,13 +85,9 @@ export interface ProfileResult {
 export interface BasicStats {
   totalPosts: number;
   totalOriginal: number;
-  totalReposts: number;
   avgTextLength: number;
   maxTextLength: number;
-  minTextLength: number;
   postsPerDay: number;
-  postsPerWeek: number;
-  postsPerMonth: number;
   totalActiveDays: number;
   mostActiveDate: string;
   activeHours: ActiveHours;
@@ -110,18 +102,12 @@ export interface ActiveHours {
 }
 
 export interface ContentAnalysis {
-  /** Not sent by the backend any more; kept optional for older builds. */
-  topWords?: [string, number][];
   topHashtags: [string, number][];
   topMentions: [string, number][];
-  avgHashtagsPerPost: number;
-  avgMentionsPerPost: number;
   postsWithImagesRatio: number;
-  emojiFrequency: [string, number][];
 }
 
 export interface InfluenceMetrics {
-  sourceDistribution: [string, number][];
   regionDistribution: [string, number][];
   originalRatio: number;
 }
@@ -218,8 +204,6 @@ export interface AiSentimentAnalysis {
   emotionalTriggers: string[];
   happinessIndex: number;
 }
-
-export type RedownloadMode = "overwrite" | "incremental";
 
 export interface UserProfile {
   uid: string;

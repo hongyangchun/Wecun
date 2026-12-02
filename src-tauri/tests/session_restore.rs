@@ -1,16 +1,6 @@
 use reqwest::StatusCode;
-use wecun_lib::services::weibo_api::{apply_saved_cookie_to_state, is_auth_invalid_response};
+use wecun_lib::services::weibo_api::is_auth_invalid_response;
 use wecun_lib::state::AppState;
-
-#[test]
-fn apply_saved_cookie_to_state_stores_non_empty_cookie() {
-    let state = AppState::default();
-
-    let restored = apply_saved_cookie_to_state(&state, Some("SUB=restored; ALF=1".to_string()));
-
-    assert_eq!(restored.as_deref(), Some("SUB=restored; ALF=1"));
-    assert_eq!(state.get_cookie(), "SUB=restored; ALF=1");
-}
 
 #[test]
 fn app_state_default_exposes_reusable_http_client() {
@@ -20,17 +10,6 @@ fn app_state_default_exposes_reusable_http_client() {
     let request = cloned.get("https://example.com/image.jpg").build().unwrap();
 
     assert_eq!(request.url().as_str(), "https://example.com/image.jpg");
-}
-
-#[test]
-fn apply_saved_cookie_to_state_clears_state_for_blank_cookie() {
-    let state = AppState::default();
-    state.set_cookie("SUB=stale".to_string());
-
-    let restored = apply_saved_cookie_to_state(&state, Some("   ".to_string()));
-
-    assert_eq!(restored, None);
-    assert!(state.get_cookie().is_empty());
 }
 
 #[test]

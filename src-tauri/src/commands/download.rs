@@ -11,7 +11,7 @@ use crate::services::pipeline::{DownloadOutcome, DownloadService};
 use crate::services::profile::models::ProfileResult;
 use crate::services::weibo_api::{
     clear_saved_cookie, load_saved_cookie, load_saved_session,
-    open_login_window as weibo_open_login, restore_saved_cookie, save_session_user, SavedSession,
+    open_login_window as weibo_open_login, save_session_user, SavedSession,
 };
 use crate::services::ProfileService;
 use crate::state::AppState;
@@ -160,15 +160,7 @@ fn format_label(fmt: &ExportFormat) -> &'static str {
     }
 }
 
-#[tauri::command]
-pub fn has_saved_cookie(app: tauri::AppHandle) -> bool {
-    load_saved_cookie(&app)
-        .map(|cookie| !cookie.trim().is_empty())
-        .unwrap_or(false)
-}
-
 /// Returns the saved cookie if exists, empty string otherwise.
-/// This is more efficient than calling has_saved_cookie + load_saved_cookie_cmd.
 #[tauri::command]
 pub fn get_saved_cookie(app: tauri::AppHandle) -> String {
     load_saved_cookie(&app)
@@ -246,12 +238,6 @@ pub async fn lookup_user_info(uid: String, app: tauri::AppHandle) -> Result<User
         .get_user_info_with_cookie(trimmed, &cookie)
         .await
         .map_err(|e| format!("获取博主信息失败: {e}"))
-}
-
-#[tauri::command]
-pub fn load_saved_cookie_cmd(app: tauri::AppHandle) -> Result<String, String> {
-    let state = app.state::<AppState>();
-    restore_saved_cookie(&app, &state).ok_or_else(|| "没有保存的登录信息".to_string())
 }
 
 #[tauri::command]

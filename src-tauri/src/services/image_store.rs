@@ -19,7 +19,7 @@ impl ImageStoreService {
         Self
     }
 
-    pub async fn download_image(
+    async fn download_image(
         &self,
         client: &reqwest::Client,
         url: &str,
@@ -163,24 +163,6 @@ impl ImageStoreService {
             }
         }
 
-        Ok(results)
-    }
-
-    pub async fn download_images(
-        &self,
-        client: &reqwest::Client,
-        urls: &[(String, String)],
-        target_dir: &Path,
-    ) -> Result<Vec<(String, String)>, AppError> {
-        let mut results = Vec::new();
-        for (url, filename) in urls {
-            match self.download_image(client, url, target_dir, filename).await {
-                Ok(local) => results.push((url.clone(), local)),
-                Err(_e) => {
-                    log::warn!("image download failed {url}: {_e}");
-                }
-            }
-        }
         Ok(results)
     }
 }

@@ -17,11 +17,6 @@ pub struct RawUser {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct RawHistoryMap {
-    pub data: std::collections::HashMap<String, Vec<i32>>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 pub struct RawSearchProfile {
     pub data: RawSearchProfileData,
 }

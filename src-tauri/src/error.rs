@@ -17,8 +17,6 @@ pub enum AppError {
     /// Weibo refused a request without saying anything about the login: throttling, or a captcha it wants first.
     #[error("{0}")]
     Blocked(String),
-    #[error("User not found: {0}")]
-    UserNotFound(String),
     #[error("API error: {0}")]
     ApiError(String),
 }

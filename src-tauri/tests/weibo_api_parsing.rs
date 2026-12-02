@@ -1,6 +1,6 @@
 use std::fs;
 
-use wecun_lib::models::{RawFavProfile, RawHistoryMap, RawLongText, RawSearchProfile, RawUserInfo};
+use wecun_lib::models::{RawFavProfile, RawLongText, RawSearchProfile, RawUserInfo};
 use wecun_lib::services::weibo_api::WeiboApiClient;
 
 fn load_fixture(name: &str) -> String {
@@ -19,18 +19,6 @@ fn test_parse_user_info() {
         serde_json::from_str(&json).expect("Failed to parse profile_info fixture");
     assert_eq!(raw.data.user.id, 1738498871);
     assert_eq!(raw.data.user.screen_name, "测试用户");
-}
-
-#[test]
-fn test_parse_history_map() {
-    let json = load_fixture("mbloghistory");
-    let raw: RawHistoryMap =
-        serde_json::from_str(&json).expect("Failed to parse mbloghistory fixture");
-    assert_eq!(
-        raw.data.get("2024"),
-        Some(&vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
-    );
-    assert_eq!(raw.data.get("2023"), Some(&vec![3, 5, 7, 9]));
 }
 
 #[test]

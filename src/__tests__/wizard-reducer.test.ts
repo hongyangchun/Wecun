@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_STATE, wizardReducer, type WizardAction, type WizardState } from "../state/wizard-reducer";
-import type { DownloadRange, ExportFormat, PostFilter, ProgressPhase } from "../types/contracts";
+import type { DownloadRange, PostFilter, ProgressPhase } from "../types/contracts";
 
 function reduce(action: WizardAction, state: WizardState = INITIAL_STATE) {
   return wizardReducer(state, action);
@@ -19,7 +19,6 @@ const setActionCases: Array<{
   { label: "SET_DATE_START", action: { type: "SET_DATE_START", date: "2024-01-01" }, key: "dateStart", expected: "2024-01-01" },
   { label: "SET_DATE_END", action: { type: "SET_DATE_END", date: "2024-01-31" }, key: "dateEnd", expected: "2024-01-31" },
   { label: "SET_IGNORE_DELETED", action: { type: "SET_IGNORE_DELETED", value: false }, key: "ignoreDeleted", expected: false },
-  { label: "SET_EXPORT_FORMAT", action: { type: "SET_EXPORT_FORMAT", format: "md-obsidian" satisfies ExportFormat }, key: "exportFormat", expected: "md-obsidian" },
   { label: "SET_OUTPUT_DIR", action: { type: "SET_OUTPUT_DIR", dir: "/tmp/weibo" }, key: "outputDir", expected: "/tmp/weibo" },
 ];
 
@@ -33,52 +32,35 @@ const progressCases: Array<{
 }> = [
   { phase: "FetchingUserInfo", current: 1, total: 4, message: "获取用户信息中", progress: 25, phaseLabel: "正在获取用户信息" },
   { phase: "FetchingPostList", current: 3, total: 9, message: "已抓取第 3 页", progress: 33, phaseLabel: "已抓取第 3 页" },
-  { phase: "FetchingLongText", current: 2, total: 5, message: "长文处理中", progress: 40, phaseLabel: "正在获取长文内容" },
   { phase: "DownloadingImages", current: 3, total: 6, message: "图片处理中", progress: 50, phaseLabel: "正在下载图片" },
   { phase: "Exporting", current: 1, total: 2, message: "导出中", progress: 50, phaseLabel: "正在导出文件" },
   { phase: "Resuming", current: 1, total: 3, message: "恢复中", progress: 33, phaseLabel: "正在恢复下载" },
 ];
 
 describe("wizardReducer", () => {
-  it("handles SET_STEP", () => {
-    expect(reduce({ type: "SET_STEP", step: 3 }).step).toBe(3);
-  });
-
-  it("handles NEXT_STEP", () => {
-    expect(reduce({ type: "NEXT_STEP" }, { ...INITIAL_STATE, step: 1 }).step).toBe(2);
-  });
-
-  it("handles PREV_STEP and never goes below zero", () => {
-    expect(reduce({ type: "PREV_STEP" }, { ...INITIAL_STATE, step: 2 }).step).toBe(1);
-    expect(reduce({ type: "PREV_STEP" }, { ...INITIAL_STATE, step: 0 }).step).toBe(0);
-  });
-
-  it("handles LOGIN_SUCCESS and auto-advances from step 0", () => {
+  it("handles LOGIN_SUCCESS", () => {
     const next = reduce({ type: "LOGIN_SUCCESS", cookie: "SUB=cookie" });
 
     expect(next.isLoggedIn).toBe(true);
     expect(next.cookie).toBe("SUB=cookie");
     expect(next.loginError).toBeUndefined();
-    expect(next.step).toBe(1);
   });
 
-  it("handles LOGIN_SUCCESS without changing later steps", () => {
+  it("handles LOGIN_SUCCESS by clearing an earlier login error", () => {
     const next = reduce(
       { type: "LOGIN_SUCCESS", cookie: "SUB=cookie" },
-      { ...INITIAL_STATE, step: 2, loginError: "old" },
+      { ...INITIAL_STATE, loginError: "old" },
     );
 
-    expect(next.step).toBe(2);
     expect(next.loginError).toBeUndefined();
   });
 
-  it("handles LOGIN_INVALID by resetting login state and step", () => {
+  it("handles LOGIN_INVALID by resetting login state", () => {
     const next = reduce(
       { type: "LOGIN_INVALID", message: "登录失效" },
-      { ...INITIAL_STATE, step: 3, isLoggedIn: true, cookie: "SUB=abc" },
+      { ...INITIAL_STATE, isLoggedIn: true, cookie: "SUB=abc" },
     );
 
-    expect(next.step).toBe(0);
     expect(next.isLoggedIn).toBe(false);
     expect(next.cookie).toBe("");
     expect(next.loginError).toBe("登录失效");
@@ -89,10 +71,9 @@ describe("wizardReducer", () => {
   it("handles LOGOUT", () => {
     const next = reduce(
       { type: "LOGOUT" },
-      { ...INITIAL_STATE, step: 2, isLoggedIn: true, cookie: "SUB=abc", loginError: "old" },
+      { ...INITIAL_STATE, isLoggedIn: true, cookie: "SUB=abc", loginError: "old" },
     );
 
-    expect(next.step).toBe(0);
     expect(next.isLoggedIn).toBe(false);
     expect(next.cookie).toBe("");
     expect(next.loginError).toBeUndefined();
@@ -315,42 +296,8 @@ describe("wizardReducer", () => {
     expect(state.logs[state.logs.length - 1]).toBe("log-250");
   });
 
-  it("handles RESET while preserving auth state", () => {
-    const next = reduce(
-      { type: "RESET" },
-      {
-        ...INITIAL_STATE,
-        step: 3,
-        isLoggedIn: true,
-        cookie: "SUB=abc",
-        profileUrl: "https://weibo.com/u/2166767661",
-        postFilter: "all",
-        includeImages: false,
-        downloadRange: "range",
-        dateStart: "2024-01-01",
-        dateEnd: "2024-01-31",
-        ignoreDeleted: false,
-        exportFormat: "md-obsidian",
-        outputDir: "/tmp/out",
-        processStatus: "done",
-        progress: 100,
-        phase: "下载完成",
-        current: 10,
-        total: 10,
-        errorMessage: "old",
-        logs: ["完成"],
-      },
-    );
-
-    expect(next).toEqual({
-      ...INITIAL_STATE,
-      isLoggedIn: true,
-      cookie: "SUB=abc",
-    });
-  });
-
   it("returns the same state for unknown actions", () => {
-    const state = { ...INITIAL_STATE, step: 2 };
+    const state = INITIAL_STATE;
     const next = wizardReducer(state, { type: "UNKNOWN" } as unknown as WizardAction);
     expect(next).toBe(state);
   });

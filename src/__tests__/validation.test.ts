@@ -5,7 +5,6 @@ import {
   dateToStartTimestamp,
   extractUidFromUrl,
   isValidProfileUrl,
-  isValidUid,
 } from "../lib/validation";
 
 const uidExtractionCases: Array<[string, string]> = [
@@ -56,19 +55,6 @@ describe("validation utilities", () => {
     });
   });
 
-  describe("isValidUid", () => {
-    it("accepts trimmed numeric uids with 5-20 digits", () => {
-      expect(isValidUid(" 2166767661 ")).toBe(true);
-      expect(isValidUid("12345")).toBe(true);
-      expect(isValidUid("12345678901234567890")).toBe(true);
-    });
-
-    it("rejects non-numeric or out-of-range values", () => {
-      expect(isValidUid("1234")).toBe(false);
-      expect(isValidUid("123456789012345678901")).toBe(false);
-      expect(isValidUid("12ab34")).toBe(false);
-    });
-  });
 
   describe("date conversion", () => {
     it("converts start dates to 00:00:00 +08:00 timestamps", () => {
@@ -87,7 +73,6 @@ describe("validation utilities", () => {
       expect(
         buildDownloadRequest({
           uid: " 2166767661 ",
-          cookie: " SUB=cookie; ",
           filter: "original",
           includeImages: true,
           downloadRange: "range",
@@ -96,13 +81,11 @@ describe("validation utilities", () => {
           outputDir: "/tmp/weibo",
           ignoreDeleted: true,
           minTextLength: 20,
-          limit: 1000,
           sourceType: "profile",
           fresh: false,
         }),
       ).toEqual({
         uid: "2166767661",
-        cookie: "SUB=cookie;",
         filter: "original",
         include_images: true,
         date_range: {
@@ -112,7 +95,6 @@ describe("validation utilities", () => {
         output_dir: "/tmp/weibo",
         ignore_deleted: true,
         min_text_length: 20,
-        limit: 1000,
         source_type: "profile",
         fresh: false,
       });
@@ -122,7 +104,6 @@ describe("validation utilities", () => {
       expect(
         buildDownloadRequest({
           uid: "2166767661",
-          cookie: "SUB=cookie;",
           filter: "all",
           includeImages: false,
           downloadRange: "all",
@@ -131,13 +112,11 @@ describe("validation utilities", () => {
           outputDir: "/tmp/weibo",
           ignoreDeleted: false,
           minTextLength: 0,
-          limit: 1000,
           sourceType: "profile",
           fresh: false,
         }),
       ).toEqual({
         uid: "2166767661",
-        cookie: "SUB=cookie;",
         filter: "all",
         include_images: false,
         date_range: {
@@ -147,7 +126,6 @@ describe("validation utilities", () => {
         output_dir: "/tmp/weibo",
         ignore_deleted: false,
         min_text_length: 0,
-        limit: 1000,
         source_type: "profile",
         fresh: false,
       });
@@ -157,7 +135,6 @@ describe("validation utilities", () => {
       expect(
         buildDownloadRequest({
           uid: "",
-          cookie: "SUB=cookie;",
           filter: "all",
           includeImages: false,
           downloadRange: "range",
@@ -166,7 +143,6 @@ describe("validation utilities", () => {
           outputDir: "/tmp/weibo",
           ignoreDeleted: false,
           minTextLength: 0,
-          limit: 1000,
           sourceType: "favorites",
           fresh: false,
         }).date_range,
@@ -176,7 +152,6 @@ describe("validation utilities", () => {
     it("passes on the request to start over instead of updating an existing backup", () => {
       const values = {
         uid: "2166767661",
-        cookie: "SUB=cookie;",
         filter: "all" as const,
         includeImages: false,
         downloadRange: "all" as const,
@@ -185,7 +160,6 @@ describe("validation utilities", () => {
         outputDir: "/tmp/weibo",
         ignoreDeleted: false,
         minTextLength: 0,
-        limit: 1000,
         sourceType: "profile" as const,
         fresh: true,
       };

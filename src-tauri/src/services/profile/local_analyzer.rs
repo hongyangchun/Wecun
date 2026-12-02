@@ -1,3 +1,6 @@
+//! Statistics over the saved posts that need no AI: how much, how long, when, where, about what.
+//! Every number here is shown in the UI or written into the exported profile report.
+
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Datelike, FixedOffset, Timelike};
@@ -19,9 +22,7 @@ impl LocalAnalyzer {
     pub fn analyze(posts: &[WeiboPost]) -> LocalAnalyzerResult {
         let total_posts = posts.len();
         let total_original = posts.iter().filter(|post| !post.is_repost).count();
-        let total_reposts = total_posts.saturating_sub(total_original);
 
-        let mut plain_texts = Vec::with_capacity(total_posts);
         let mut text_lengths = Vec::with_capacity(total_posts);
         let mut parsed_dates = Vec::with_capacity(total_posts);
         let mut active_date_counts: HashMap<String, usize> = HashMap::new();
@@ -32,33 +33,20 @@ impl LocalAnalyzer {
         let mut posts_with_images = 0usize;
         let mut hashtag_counts: HashMap<String, usize> = HashMap::new();
         let mut mention_counts: HashMap<String, usize> = HashMap::new();
-        let mut emoji_counts: HashMap<String, usize> = HashMap::new();
-        let mut total_hashtags = 0usize;
-        let mut total_mentions = 0usize;
 
         for post in posts {
             let plain_text = strip_html_tags(&post.text);
-            let text_length = plain_text.chars().count();
-            text_lengths.push(text_length);
+            text_lengths.push(plain_text.chars().count());
 
             if !post.images.is_empty() {
                 posts_with_images += 1;
             }
 
-            let hashtags = extract_hashtags(&plain_text);
-            total_hashtags += hashtags.len();
-            for hashtag in hashtags {
+            for hashtag in extract_hashtags(&plain_text) {
                 *hashtag_counts.entry(hashtag).or_insert(0) += 1;
             }
-
-            let mentions = extract_mentions(&plain_text);
-            total_mentions += mentions.len();
-            for mention in mentions {
+            for mention in extract_mentions(&plain_text) {
                 *mention_counts.entry(mention).or_insert(0) += 1;
-            }
-
-            for emoji in extract_emojis(&plain_text) {
-                *emoji_counts.entry(emoji).or_insert(0) += 1;
             }
 
             if let Some(region) = post
@@ -80,8 +68,6 @@ impl LocalAnalyzer {
                     .or_insert(0) += 1;
                 parsed_dates.push(date_time);
             }
-
-            plain_texts.push(plain_text);
         }
 
         let avg_text_length = if total_posts == 0 {
@@ -89,12 +75,7 @@ impl LocalAnalyzer {
         } else {
             text_lengths.iter().sum::<usize>() as f64 / total_posts as f64
         };
-
         let max_text_length = text_lengths.iter().copied().max().unwrap_or(0);
-        let min_text_length = text_lengths.iter().copied().min().unwrap_or(0);
-
-        let (posts_per_day, posts_per_week, posts_per_month) =
-            posting_frequency(total_posts, &parsed_dates);
 
         let most_active_date = active_date_counts
             .iter()
@@ -102,40 +83,30 @@ impl LocalAnalyzer {
             .map(|(date, _)| date.clone())
             .unwrap_or_default();
 
-        let monthly_distribution = monthly_counts
-            .into_iter()
-            .map(|((year, month), count)| (format!("{year:04}-{month:02}"), count))
-            .collect();
-
         let basic_stats = BasicStats {
             total_posts,
             total_original,
-            total_reposts,
             avg_text_length,
             max_text_length,
-            min_text_length,
-            posts_per_day,
-            posts_per_week,
-            posts_per_month,
+            posts_per_day: posts_per_day(total_posts, &parsed_dates),
             total_active_days: active_date_counts.len(),
             most_active_date,
             active_hours: detect_active_hours(&hourly_distribution),
             hourly_distribution,
             weekly_distribution,
-            monthly_distribution,
+            monthly_distribution: monthly_counts
+                .into_iter()
+                .map(|((year, month), count)| (format!("{year:04}-{month:02}"), count))
+                .collect(),
         };
 
         let content_analysis = ContentAnalysis {
             top_hashtags: sorted_frequency(hashtag_counts, 20),
             top_mentions: sorted_frequency(mention_counts, 20),
-            avg_hashtags_per_post: ratio(total_hashtags, total_posts),
-            avg_mentions_per_post: ratio(total_mentions, total_posts),
             posts_with_images_ratio: ratio(posts_with_images, total_posts),
-            emoji_frequency: sorted_frequency(emoji_counts, 20),
         };
 
         let influence_metrics = InfluenceMetrics {
-            source_distribution: Vec::new(),
             region_distribution: sorted_frequency(region_counts, 20),
             original_ratio: ratio(total_original, total_posts),
         };
@@ -148,60 +119,51 @@ impl LocalAnalyzer {
     }
 }
 
-fn posting_frequency(
-    total_posts: usize,
-    parsed_dates: &[DateTime<FixedOffset>],
-) -> (f64, f64, f64) {
-    if total_posts == 0 || parsed_dates.is_empty() {
-        return (0.0, 0.0, 0.0);
-    }
-
-    let earliest = parsed_dates.iter().min().copied();
-    let latest = parsed_dates.iter().max().copied();
-
-    match (earliest, latest) {
-        (Some(start), Some(end)) => {
-            let days = (end.date_naive() - start.date_naive()).num_days().max(0) + 1;
-            let span_days = days.max(1) as f64;
-            (
-                total_posts as f64 / span_days,
-                total_posts as f64 / (span_days / 7.0).max(1.0),
-                total_posts as f64 / (span_days / 30.0).max(1.0),
-            )
-        }
-        _ => (0.0, 0.0, 0.0),
-    }
+/// Posts per day over the span from the first to the last dated post. A single day of posting
+/// counts as one day, not zero.
+fn posts_per_day(total_posts: usize, parsed_dates: &[DateTime<FixedOffset>]) -> f64 {
+    let (Some(start), Some(end)) = (parsed_dates.iter().min(), parsed_dates.iter().max()) else {
+        return 0.0;
+    };
+    let days = (end.date_naive() - start.date_naive()).num_days().max(0) + 1;
+    total_posts as f64 / days.max(1) as f64
 }
 
 fn parse_post_datetime(created_at: &str) -> Option<DateTime<FixedOffset>> {
     crate::services::downloader::parse_weibo_datetime(created_at)
 }
 
+/// The three-hour window with the most posts, found over the whole day so that a window may run
+/// past midnight.
 fn detect_active_hours(hourly_distribution: &[usize]) -> ActiveHours {
-    if hourly_distribution.len() != 24 || hourly_distribution.iter().all(|count| *count == 0) {
+    const WINDOW: usize = 3;
+
+    if hourly_distribution.iter().all(|count| *count == 0) {
         return ActiveHours {
             peak_start: 0,
             peak_end: 0,
         };
     }
 
-    let window_size = 3usize;
-    let mut best_start = 0usize;
-    let mut best_score = 0usize;
-
-    for start in 0..24usize {
-        let score = (0..window_size)
-            .map(|offset| hourly_distribution[(start + offset) % 24])
-            .sum();
-        if score > best_score {
-            best_score = score;
-            best_start = start;
-        }
-    }
+    // Ties go to the earliest window, so one post at midnight reads as "around 0", not "around 22".
+    let (best_start, _) = (0..24)
+        .map(|start| {
+            let score: usize = (0..WINDOW)
+                .map(|offset| hourly_distribution[(start + offset) % 24])
+                .sum();
+            (start, score)
+        })
+        .fold((0, 0), |best, candidate| {
+            if candidate.1 > best.1 {
+                candidate
+            } else {
+                best
+            }
+        });
 
     ActiveHours {
         peak_start: best_start as u8,
-        peak_end: ((best_start + window_size - 1) % 24) as u8,
+        peak_end: ((best_start + WINDOW - 1) % 24) as u8,
     }
 }
 
@@ -262,13 +224,6 @@ fn extract_mentions(text: &str) -> Vec<String> {
     }
 
     mentions
-}
-
-fn extract_emojis(text: &str) -> Vec<String> {
-    text.chars()
-        .filter(|ch| is_emoji_char(*ch))
-        .map(|ch| ch.to_string())
-        .collect()
 }
 
 fn sorted_frequency(counts: HashMap<String, usize>, limit: usize) -> Vec<(String, usize)> {
@@ -333,22 +288,6 @@ fn is_cjk_char(ch: char) -> bool {
     )
 }
 
-fn is_emoji_char(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x1F300..=0x1F5FF
-            | 0x1F600..=0x1F64F
-            | 0x1F680..=0x1F6FF
-            | 0x1F700..=0x1F77F
-            | 0x1F780..=0x1F7FF
-            | 0x1F800..=0x1F8FF
-            | 0x1F900..=0x1F9FF
-            | 0x1FA70..=0x1FAFF
-            | 0x2600..=0x26FF
-            | 0x2700..=0x27BF
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,12 +348,9 @@ mod tests {
         let result = LocalAnalyzer::analyze(&posts);
         let stats = result.basic_stats;
 
-        assert_eq!(
-            (stats.total_posts, stats.total_original, stats.total_reposts),
-            (5, 4, 1)
-        );
+        assert_eq!((stats.total_posts, stats.total_original), (5, 4));
         assert_eq!(stats.avg_text_length, 3.2);
-        assert_eq!((stats.min_text_length, stats.max_text_length), (1, 9));
+        assert_eq!(stats.max_text_length, 9);
         assert_eq!(
             (stats.total_active_days, stats.most_active_date.as_str()),
             (3, "2024-03-18")
@@ -451,14 +387,23 @@ mod tests {
         );
         assert_eq!(result.content_analysis.posts_with_images_ratio, 0.2);
         assert_eq!(
-            result.content_analysis.emoji_frequency,
-            [("😀".to_string(), 1)]
-        );
-        assert_eq!(
             result.influence_metrics.region_distribution,
             [("北京".to_string(), 1)]
         );
         assert_eq!(result.influence_metrics.original_ratio, 0.8);
+    }
+
+    #[test]
+    fn a_window_over_midnight_is_found() {
+        // 23:00, 00:00 and 01:00 carry everything: the peak starts at 23.
+        let mut hourly = vec![0usize; 24];
+        hourly[23] = 3;
+        hourly[0] = 2;
+        hourly[1] = 1;
+        hourly[12] = 4;
+
+        let peak = detect_active_hours(&hourly);
+        assert_eq!((peak.peak_start, peak.peak_end), (23, 1));
     }
 
     #[test]

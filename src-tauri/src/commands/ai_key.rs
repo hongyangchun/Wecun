@@ -1,11 +1,5 @@
 use crate::services::profile::ai_key;
 
-/// Whether the user has set a key for the AI analysis.
-#[tauri::command]
-pub fn get_ai_key_status(app: tauri::AppHandle) -> bool {
-    ai_key::read(&app).is_some()
-}
-
 #[tauri::command]
 pub fn set_ai_key(key: String, app: tauri::AppHandle) -> Result<(), String> {
     if key.trim().is_empty() {
