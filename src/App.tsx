@@ -329,7 +329,6 @@ function AppShell() {
 
       const outcome = await startDownload(buildDownloadRequest({
         uid,
-        cookie: state.cookie,
         filter: state.postFilter,
         includeImages: state.includeImages,
         downloadRange: state.downloadRange,
@@ -338,7 +337,6 @@ function AppShell() {
         outputDir: state.outputDir,
         ignoreDeleted: state.ignoreDeleted,
         minTextLength: state.minTextLength,
-        limit: state.limit,
         sourceType: state.sourceType,
         fresh: state.freshDownload,
       }));

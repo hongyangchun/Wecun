@@ -5,7 +5,6 @@ import type { UpdateProgressEvent } from "../lib/tauri-bridge";
 
 vi.mock("../lib/tauri-bridge", () => ({
   startDownload: vi.fn(),
-  getAiKeyStatus: vi.fn().mockResolvedValue(false),
   setAiKey: vi.fn(),
   clearAiKey: vi.fn(),
   cancelDownload: vi.fn(),
@@ -16,13 +15,10 @@ vi.mock("../lib/tauri-bridge", () => ({
   onCookieReceived: vi.fn().mockResolvedValue(vi.fn()),
   onLoginInvalid: vi.fn().mockResolvedValue(vi.fn()),
   onLoginWindowClosed: vi.fn().mockResolvedValue(vi.fn()),
-  hasSavedCookie: vi.fn().mockResolvedValue(false),
-  getSavedCookie: vi.fn().mockResolvedValue(""),
   getSavedSession: vi.fn().mockResolvedValue(null),
   getCurrentUserInfo: vi.fn().mockResolvedValue(null),
   lookupUserInfo: vi.fn().mockResolvedValue({ uid: "1", screen_name: "测试" }),
   setCookie: vi.fn().mockResolvedValue(undefined),
-  loadSavedCookie: vi.fn().mockResolvedValue(""),
   analyzeProfile: vi.fn(),
   exportProfile: vi.fn(),
   checkForAppUpdate: vi.fn(),

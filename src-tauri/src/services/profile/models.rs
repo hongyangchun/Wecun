@@ -24,13 +24,9 @@ pub struct ProfileResult {
 pub struct BasicStats {
     pub total_posts: usize,
     pub total_original: usize,
-    pub total_reposts: usize,
     pub avg_text_length: f64,
     pub max_text_length: usize,
-    pub min_text_length: usize,
     pub posts_per_day: f64,
-    pub posts_per_week: f64,
-    pub posts_per_month: f64,
     pub total_active_days: usize,
     pub most_active_date: String,
     pub active_hours: ActiveHours,
@@ -58,22 +54,14 @@ pub struct ContentAnalysis {
     pub top_hashtags: Vec<(String, usize)>,
     /// Top @mentions with counts.
     pub top_mentions: Vec<(String, usize)>,
-    /// Average hashtags per post.
-    pub avg_hashtags_per_post: f64,
-    /// Average mentions per post.
-    pub avg_mentions_per_post: f64,
     /// Ratio of posts that contain images.
     pub posts_with_images_ratio: f64,
-    /// Most frequently used emojis with counts.
-    pub emoji_frequency: Vec<(String, usize)>,
 }
 
 /// Influence metrics derived from post metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InfluenceMetrics {
-    /// Post source distribution (e.g. "iPhone客户端", "Android").
-    pub source_distribution: Vec<(String, usize)>,
     /// Region distribution from post region tags.
     pub region_distribution: Vec<(String, usize)>,
     /// Ratio of original vs repost content.

@@ -58,14 +58,6 @@ pub fn obsidian_post_filename(created_at: &str, title_hint: &str, extension: &st
     format!("{date_prefix}-{title}.{extension}")
 }
 
-pub fn markdown_export_filename(type_label: &str, date_range_label: &str) -> String {
-    format!(
-        "{}-{}.md",
-        sanitize_filename(type_label),
-        sanitize_filename(date_range_label)
-    )
-}
-
 /// Generate unified export filename with author name
 /// Format: "AuthorName_Type-StartDate-EndDate.ext"
 pub fn unified_export_filename(

@@ -5,7 +5,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -50,11 +49,6 @@ pub struct DownloadOutcome {
 }
 
 impl DownloadOutcome {
-    /// Whether the run got everything it asked for.
-    pub fn is_complete(&self) -> bool {
-        self.long_text_failed == 0 && self.image_failed == 0 && self.stopped_early.is_none()
-    }
-
     /// One line for the log and the completion event.
     pub fn summary(&self) -> String {
         let mut summary = match self.added {
@@ -119,7 +113,7 @@ impl DownloadService {
         state: &AppState,
         app: &AppHandle<R>,
     ) -> Result<DownloadOutcome, AppError> {
-        state.reset();
+        state.clear_cancel();
 
         let client = WeiboApiClient::new(app.clone());
         let sink = AppSink(app);
@@ -289,9 +283,6 @@ impl DownloadService {
             report_progress_saved(sink, &walk);
             return Err(error);
         }
-        state
-            .posts_exported
-            .store(walk.posts.len(), Ordering::Relaxed);
 
         let outcome = DownloadOutcome {
             saved: walk.posts.len(),
@@ -552,10 +543,6 @@ impl DownloadService {
             walk.posts.push(post);
             walk.posts_since_checkpoint += 1;
             walk.dirty = true;
-            context
-                .state
-                .posts_exported
-                .store(walk.posts.len(), Ordering::Relaxed);
         }
 
         Ok(())
@@ -669,9 +656,6 @@ impl<S: WeiboSource> RunContext<'_, S> {
     fn progress(&self, walk: &WalkState) -> (usize, usize) {
         let ranged = self.request.date_range.start_timestamp.is_some()
             || self.request.date_range.end_timestamp.is_some();
-        self.state
-            .posts_exported
-            .store(walk.posts.len(), Ordering::Relaxed);
         // How far an update has got says nothing about how much is left: it ends at the first page
         // it already has.
         if walk.updating {
@@ -1269,7 +1253,6 @@ mod tests {
         DownloadRequest {
             uid: UID.to_string(),
             source_type: SourceType::Profile,
-            cookie: String::new(),
             filter: PostFilter::All,
             include_images: false,
             date_range: DateRange {
@@ -1279,7 +1262,6 @@ mod tests {
             output_dir: dir.to_string_lossy().to_string(),
             ignore_deleted: false,
             min_text_length: 0,
-            limit: 0,
             fresh: false,
         }
     }
@@ -1308,12 +1290,15 @@ mod tests {
         dir
     }
 
-    fn cache_in(dir: &Path) -> crate::models::CachedPosts {
-        cache::load_cache_bundle_sync(&dir.to_string_lossy()).expect("a cache file")
+    async fn cache_in(dir: &Path) -> crate::models::CachedPosts {
+        cache::load_cache_bundle(&dir.to_string_lossy())
+            .await
+            .expect("a cache file")
     }
 
-    fn saved_ids(dir: &Path) -> Vec<String> {
+    async fn saved_ids(dir: &Path) -> Vec<String> {
         cache_in(dir)
+            .await
             .posts
             .into_iter()
             .map(|post| post.mblogid)
@@ -1337,7 +1322,7 @@ mod tests {
         state: &Arc<AppState>,
         source: &FakeSource,
     ) -> (Result<DownloadOutcome, AppError>, Vec<ProgressEvent>) {
-        state.reset();
+        state.clear_cancel();
         let sink = VecSink::default();
         let result = DownloadService
             .run_with(request, state, source, &sink)
@@ -1378,7 +1363,6 @@ mod tests {
             ..DownloadOutcome::default()
         };
         assert_eq!(clean.summary(), "下载完成！共 8 条微博");
-        assert!(clean.is_complete());
 
         let partial = DownloadOutcome {
             saved: 8,
@@ -1394,7 +1378,6 @@ mod tests {
                 && summary.contains("接口异常"),
             "{summary}"
         );
-        assert!(!partial.is_complete());
     }
 
     #[test]
@@ -1430,13 +1413,14 @@ mod tests {
 
         // Pages 1 and 2 were finished before the stop, so that is where the next run must continue.
         let checkpoint = cache_in(&dir)
+            .await
             .checkpoint
             .expect("a stopped download leaves a checkpoint");
         assert_eq!(
             (checkpoint.schema, checkpoint.last_page),
             (CHECKPOINT_SCHEMA, 2)
         );
-        assert_eq!(saved_ids(&dir), ["p0", "p1", "p2", "p3", "p4", "p5"]);
+        assert_eq!(saved_ids(&dir).await, ["p0", "p1", "p2", "p3", "p4", "p5"]);
         let cancelled =
             event(&first_events, ProgressPhase::Cancelled).expect("the stop is reported");
         assert_eq!(
@@ -1460,7 +1444,7 @@ mod tests {
         assert_eq!(outcome.resumed_from_page, Some(3));
         assert!(event(&events, ProgressPhase::Resuming).is_some());
         assert!(
-            cache_in(&dir).checkpoint.is_none(),
+            cache_in(&dir).await.checkpoint.is_none(),
             "a finished download is not resumable"
         );
         assert!(
@@ -1500,7 +1484,7 @@ mod tests {
                 other => panic!("{other:?} is not an auth failure"),
             }
             assert_eq!(
-                saved_ids(&dir),
+                saved_ids(&dir).await,
                 ["p0", "p1", "p2"],
                 "{name}: only the finished page may be saved"
             );
@@ -1524,7 +1508,11 @@ mod tests {
 
             assert_eq!(outcome.saved, 9, "{name}");
             assert_eq!(outcome.resumed_from_page, Some(2), "{name}");
-            assert_eq!(cache_in(&dir).posts[3].text, "完整的长微博全文", "{name}");
+            assert_eq!(
+                cache_in(&dir).await.posts[3].text,
+                "完整的长微博全文",
+                "{name}"
+            );
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -1548,10 +1536,9 @@ mod tests {
 
         assert_eq!(outcome.saved, 3);
         assert_eq!(outcome.long_text_failed, 1);
-        assert!(!outcome.is_complete());
-        assert_eq!(cache_in(&dir).posts[0].text, "完整的长微博全文");
+        assert_eq!(cache_in(&dir).await.posts[0].text, "完整的长微博全文");
         assert_eq!(
-            cache_in(&dir).posts[2].text,
+            cache_in(&dir).await.posts[2].text,
             "开头展开全文",
             "a failed fetch must not lose the post"
         );
@@ -1622,7 +1609,7 @@ mod tests {
         let (result, _, events) = run(&favorites, &FakeSource::new(timeline(3, 3))).await;
 
         assert_eq!(result.unwrap().saved, 9);
-        assert!(cache_in(&dir).checkpoint.is_none());
+        assert!(cache_in(&dir).await.checkpoint.is_none());
         assert!(
             list_progress(&events).iter().all(|(_, total)| *total == 0),
             "no total means no percentage: the first page must not read as 100%"
@@ -1729,7 +1716,7 @@ mod tests {
 
         assert_eq!(outcome.image_failed, 1);
         assert_eq!(
-            cache_in(&dir).posts[0].images[0].local_path,
+            cache_in(&dir).await.posts[0].images[0].local_path,
             None,
             "exports fall back to the remote URL"
         );
@@ -1747,7 +1734,9 @@ mod tests {
         let (result, _, events) = run(&request(&dir), &source).await;
 
         assert!(matches!(result, Err(AppError::Cancelled)));
-        assert!(cache::load_cache_bundle_sync(&dir.to_string_lossy()).is_err());
+        assert!(cache::load_cache_bundle(&dir.to_string_lossy())
+            .await
+            .is_err());
         let cancelled = event(&events, ProgressPhase::Cancelled).expect("the stop is reported");
         assert_eq!((cancelled.current, cancelled.total), (0, 0));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1797,12 +1786,12 @@ mod tests {
 
         let (result, _, _) = run(&request(&dir), &broken).await;
         assert!(matches!(result, Err(AppError::InvalidCookie)));
-        let checkpoint = cache_in(&dir).checkpoint.expect("a checkpoint");
+        let checkpoint = cache_in(&dir).await.checkpoint.expect("a checkpoint");
         assert_eq!(
             checkpoint.last_page, 1,
             "page 2 was not finished, so it does not count as handled"
         );
-        assert_eq!(saved_ids(&dir), ["p0", "p1", "p2", "p3", "p4"]);
+        assert_eq!(saved_ids(&dir).await, ["p0", "p1", "p2", "p3", "p4"]);
 
         let restored = FakeSource {
             long_text: HashMap::from([
@@ -1815,11 +1804,11 @@ mod tests {
 
         assert_eq!(result.unwrap().saved, 9);
         assert_eq!(
-            saved_ids(&dir),
+            saved_ids(&dir).await,
             ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"],
             "the interrupted page is walked again without duplicates"
         );
-        assert_eq!(cache_in(&dir).posts[5].text, "p5 的全文");
+        assert_eq!(cache_in(&dir).await.posts[5].text, "p5 的全文");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1841,12 +1830,12 @@ mod tests {
         let (result, events) = run_on(&with_pictures, &state, &stopping).await;
 
         assert!(matches!(result, Err(AppError::Cancelled)));
-        let checkpoint = cache_in(&dir).checkpoint.expect("a checkpoint");
+        let checkpoint = cache_in(&dir).await.checkpoint.expect("a checkpoint");
         assert_eq!(
             (checkpoint.last_page, checkpoint.schema),
             (4, CHECKPOINT_SCHEMA)
         );
-        assert_eq!(saved_ids(&dir).len(), 12);
+        assert_eq!(saved_ids(&dir).await.len(), 12);
         let cancelled = event(&events, ProgressPhase::Cancelled).expect("the stop is reported");
         assert_eq!(cancelled.total, 1);
 
@@ -1878,7 +1867,7 @@ mod tests {
         let (result, _, _) = run(&request(&dir), &FakeSource::new(pages)).await;
 
         assert_eq!(
-            saved_ids(&dir),
+            saved_ids(&dir).await,
             ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11"],
             "p6 moved onto the last saved page and must not be skipped"
         );
@@ -1906,7 +1895,7 @@ mod tests {
 
         assert_eq!(result.unwrap().saved, 13);
         assert_eq!(
-            saved_ids(&dir),
+            saved_ids(&dir).await,
             ["n3", "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11"],
             "the newer post is found on the overlap page and sorted to where it belongs"
         );
@@ -1947,10 +1936,11 @@ mod tests {
 
         assert!(matches!(result, Err(AppError::Blocked(_))));
         let checkpoint = cache_in(&dir)
+            .await
             .checkpoint
             .expect("the finished page is kept for a later run");
         assert_eq!(checkpoint.last_page, 1);
-        assert_eq!(saved_ids(&dir), ["p0", "p1", "p2"]);
+        assert_eq!(saved_ids(&dir).await, ["p0", "p1", "p2"]);
         assert!(
             events
                 .iter()
@@ -1974,7 +1964,9 @@ mod tests {
 
         assert!(matches!(result, Err(AppError::Blocked(_))));
         assert!(
-            cache::load_cache_bundle_sync(&dir.to_string_lossy()).is_err(),
+            cache::load_cache_bundle(&dir.to_string_lossy())
+                .await
+                .is_err(),
             "nothing was saved, so no post is left truncated"
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1994,7 +1986,7 @@ mod tests {
 
         assert!(result.is_err());
         assert!(
-            cache_in(&dir).checkpoint.is_some(),
+            cache_in(&dir).await.checkpoint.is_some(),
             "the timeline itself was saved"
         );
         assert!(
@@ -2015,8 +2007,9 @@ mod tests {
         posts.chunks(per_page).map(|chunk| chunk.to_vec()).collect()
     }
 
-    fn finished_backup(dir: &Path) -> BackupMeta {
+    async fn finished_backup(dir: &Path) -> BackupMeta {
         cache_in(dir)
+            .await
             .backup
             .expect("the cache describes a finished backup")
     }
@@ -2107,7 +2100,7 @@ mod tests {
             (None, None, None)
         );
         assert_eq!(
-            saved_ids(&dir),
+            saved_ids(&dir).await,
             ["n0", "n1", "p0", "p1", "p2", "p3", "p4", "p5"]
         );
         assert_eq!(
@@ -2115,7 +2108,7 @@ mod tests {
             [1, 2],
             "stops on the first page it already has"
         );
-        let bundle = cache_in(&dir);
+        let bundle = cache_in(&dir).await;
         assert!(bundle.checkpoint.is_none());
         assert_eq!(bundle.backup.map(|backup| backup.post_count), Some(8));
         assert_eq!(
@@ -2172,7 +2165,7 @@ mod tests {
             "the whole timeline is walked again"
         );
         assert_eq!(
-            finished_backup(&dir).min_text_length,
+            finished_backup(&dir).await.min_text_length,
             50,
             "the backup now records the new rule"
         );
@@ -2251,7 +2244,7 @@ mod tests {
         };
         let (result, _, _) = run(&request(&dir), &stopping).await;
         assert!(matches!(result, Err(AppError::Cancelled)));
-        let checkpoint = cache_in(&dir).checkpoint.expect("a checkpoint");
+        let checkpoint = cache_in(&dir).await.checkpoint.expect("a checkpoint");
         assert_eq!((checkpoint.last_page, checkpoint.base_posts), (2, 6));
         assert!(
             cache::inspect_backup(&dir.to_string_lossy()).is_none(),
@@ -2271,7 +2264,7 @@ mod tests {
             "an interrupted update starts again from the first page"
         );
         assert_eq!(
-            saved_ids(&dir),
+            saved_ids(&dir).await,
             ["n0", "n1", "n2", "n3", "p0", "p1", "p2", "p3", "p4", "p5"],
             "the new posts end up in front of the ones the update started from"
         );
@@ -2296,7 +2289,7 @@ mod tests {
             (None, None)
         );
         assert_eq!(outcome.saved, 6);
-        assert_eq!(finished_backup(&dir).uid, "9999999999");
+        assert_eq!(finished_backup(&dir).await.uid, "9999999999");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2350,7 +2343,11 @@ mod tests {
                 expected_pages,
                 "refused on page {refused_at}"
             );
-            assert_eq!(saved_ids(&dir), everyone, "refused on page {refused_at}");
+            assert_eq!(
+                saved_ids(&dir).await,
+                everyone,
+                "refused on page {refused_at}"
+            );
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
@@ -2384,7 +2381,7 @@ mod tests {
             [1, 2],
             "a repost the rule skipped last time is nothing new: the whole timeline need not be walked"
         );
-        assert_eq!(saved_ids(&dir), ["n0", "p0", "p2", "p4"]);
+        assert_eq!(saved_ids(&dir).await, ["n0", "p0", "p2", "p4"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2447,7 +2444,7 @@ mod tests {
             "the post published during the pause is new as well"
         );
         assert_eq!(outcome.saved, 11);
-        assert_eq!(saved_ids(&dir)[0], "m0");
+        assert_eq!(saved_ids(&dir).await[0], "m0");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2582,7 +2579,7 @@ mod tests {
 
         assert_eq!(result.unwrap().saved, 11);
         assert_eq!(
-            saved_ids(&dir),
+            saved_ids(&dir).await,
             ["m0", "n0", "n1", "n2", "n3", "p0", "p1", "p2", "p3", "p4", "p5"],
             "new posts stay in the order the walk saw them, newest first"
         );

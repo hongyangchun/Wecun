@@ -9,7 +9,6 @@ pub use request::{
     DateRange, DownloadRequest, ExportFormat, ExportRequest, PostFilter, SourceType,
 };
 pub use weibo::{
-    RawFavProfile, RawHistoryMap, RawLongText, RawLongTextData, RawPost, RawPostUser,
-    RawSearchProfile, RawSearchProfileData, RawUser, RawUserData, RawUserInfo, UserProfile,
-    WeiboImage, WeiboPost,
+    RawFavProfile, RawLongText, RawLongTextData, RawPost, RawPostUser, RawSearchProfile,
+    RawSearchProfileData, RawUser, RawUserData, RawUserInfo, UserProfile, WeiboImage, WeiboPost,
 };

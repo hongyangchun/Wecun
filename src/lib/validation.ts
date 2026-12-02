@@ -1,4 +1,4 @@
-import type { BackupMeta, DownloadRequest } from "../types/contracts";
+import type { BackupMeta, DownloadRange, DownloadRequest, PostFilter, SourceType } from "../types/contracts";
 
 export function extractUidFromUrl(url: string): string | null {
   const trimmed = url.trim();
@@ -36,14 +36,6 @@ export function isValidProfileUrl(input: string): boolean {
   const trimmed = input.trim();
   if (/^\d{5,20}$/.test(trimmed)) return true;
   return extractUidFromUrl(trimmed) !== null;
-}
-
-export function isValidUid(uid: string): boolean {
-  return /^\d{5,20}$/.test(uid.trim());
-}
-
-export function isValidCookie(cookie: string): boolean {
-  return cookie.includes("SUB=");
 }
 
 export function dateToStartTimestamp(dateStr: string): number {
@@ -87,17 +79,15 @@ export function canUpdateBackup(backup: BackupMeta, values: BackupRules): boolea
 
 export interface FormValues {
   uid: string;
-  cookie: string;
-  filter: "original" | "all";
+  filter: PostFilter;
   includeImages: boolean;
-  downloadRange: "all" | "range" | "limit";
+  downloadRange: DownloadRange;
   dateStart: string;
   dateEnd: string;
   outputDir: string;
   ignoreDeleted: boolean;
   minTextLength: number;
-  limit: number;
-  sourceType: "profile" | "favorites";
+  sourceType: SourceType;
   /** Start from the first page even when the directory already holds a backup. */
   fresh: boolean;
 }
@@ -107,7 +97,6 @@ export function buildDownloadRequest(values: FormValues): DownloadRequest {
   const ranged = values.sourceType === "profile" && values.downloadRange === "range";
   return {
     uid: values.uid.trim(),
-    cookie: values.cookie.trim(),
     filter: values.filter,
     include_images: values.includeImages,
     date_range: {
@@ -117,7 +106,6 @@ export function buildDownloadRequest(values: FormValues): DownloadRequest {
     output_dir: values.outputDir,
     ignore_deleted: values.ignoreDeleted,
     min_text_length: values.minTextLength,
-    limit: values.limit,
     source_type: values.sourceType,
     fresh: values.fresh,
   };

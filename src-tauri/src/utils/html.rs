@@ -508,15 +508,6 @@ fn normalize_markdown(value: &str) -> String {
     result.trim().to_string()
 }
 
-/// Count visible text characters (stripping HTML tags) from Weibo HTML content.
-pub fn count_plain_text_chars(html: &str) -> usize {
-    strip_html_tags(html)
-        .replace('\n', "")
-        .replace(' ', "")
-        .chars()
-        .count()
-}
-
 #[cfg(test)]
 mod tests {
     use super::html_to_markdown_rich;

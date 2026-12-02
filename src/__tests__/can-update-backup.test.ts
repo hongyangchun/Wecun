@@ -4,7 +4,6 @@ import type { BackupMeta } from "../types/contracts";
 
 const form: FormValues = {
   uid: "2166767661",
-  cookie: "",
   filter: "original",
   includeImages: true,
   downloadRange: "all",
@@ -13,7 +12,6 @@ const form: FormValues = {
   outputDir: "/tmp/weibo",
   ignoreDeleted: true,
   minTextLength: 20,
-  limit: 1000,
   sourceType: "profile",
   fresh: false,
 };

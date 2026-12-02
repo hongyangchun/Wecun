@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -9,14 +9,11 @@ const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 /// At least this long between two requests to Weibo, whichever command made them.
 pub const REQUEST_INTERVAL: Duration = Duration::from_millis(1000);
 
+/// What every command shares: the session, the one HTTP client, and the pacing and stop switch of
+/// the download. Progress is reported through events instead of being kept here.
 pub struct AppState {
     pub cancel_flag: AtomicBool,
-    pub current_page: AtomicUsize,
-    pub total_pages: AtomicUsize,
-    pub posts_fetched: AtomicUsize,
-    pub total_posts: AtomicUsize,
-    pub posts_exported: AtomicUsize,
-    /// Set while a download owns the cancel flag, the counters and the checkpoint file.
+    /// Set while a download owns the cancel flag and the checkpoint file.
     running: AtomicBool,
     cancel_notify: Notify,
     http_client: Mutex<reqwest::Client>,
@@ -32,11 +29,6 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             cancel_flag: AtomicBool::new(false),
-            current_page: AtomicUsize::new(0),
-            total_pages: AtomicUsize::new(0),
-            posts_fetched: AtomicUsize::new(0),
-            total_posts: AtomicUsize::new(0),
-            posts_exported: AtomicUsize::new(0),
             running: AtomicBool::new(false),
             cancel_notify: Notify::new(),
             http_client: Mutex::new(Self::create_client()),
@@ -59,13 +51,9 @@ impl AppState {
             .expect("Failed to build HTTP client")
     }
 
-    pub fn reset(&self) {
+    /// Forgets an earlier stop, so that a new download is not cancelled before it begins.
+    pub fn clear_cancel(&self) {
         self.cancel_flag.store(false, Ordering::Relaxed);
-        self.current_page.store(0, Ordering::Relaxed);
-        self.total_pages.store(0, Ordering::Relaxed);
-        self.posts_fetched.store(0, Ordering::Relaxed);
-        self.total_posts.store(0, Ordering::Relaxed);
-        self.posts_exported.store(0, Ordering::Relaxed);
     }
 
     pub fn cancel(&self) {
@@ -208,11 +196,6 @@ impl Drop for RunGuard<'_> {
     fn drop(&mut self) {
         self.0.running.store(false, Ordering::SeqCst);
     }
-}
-
-/// How much longer a request must wait, given how long ago the previous slot was.
-pub fn remaining_throttle_delay(elapsed: Duration, min_interval: Duration) -> Option<Duration> {
-    min_interval.checked_sub(elapsed).filter(|d| !d.is_zero())
 }
 
 #[cfg(test)]

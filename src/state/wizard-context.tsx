@@ -11,7 +11,6 @@ import {
   onLoginInvalid,
   onLoginWindowClosed,
   getSavedSession,
-  getSavedCookie,
   getCurrentUserInfo,
   setCookie,
 } from "../lib/tauri-bridge";
@@ -132,8 +131,8 @@ export function WizardProvider({ children }: WizardProviderProps) {
   useEffect(() => {
     const loadSession = async () => {
       try {
-        const session = typeof getSavedSession === "function" ? await getSavedSession() : null;
-        const cookie = session?.cookie || (typeof getSavedCookie === "function" ? await getSavedCookie() : "");
+        const session = await getSavedSession();
+        const cookie = session?.cookie;
         if (cookie) {
           dispatch({ type: "SET_COOKIE", cookie });
           try {

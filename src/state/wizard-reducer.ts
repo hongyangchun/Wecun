@@ -1,10 +1,11 @@
 import type {
   BackupMeta,
-  PostFilter,
   DownloadRange,
   DownloadOutcome,
   ExportFormat,
+  PostFilter,
   ProgressPhase,
+  SourceType,
 } from "../types/contracts";
 
 function sameBackup(left: BackupMeta, right: BackupMeta): boolean {
@@ -33,7 +34,6 @@ function getTodayDate(): string {
 export type ProcessStatus = "idle" | "downloading" | "downloaded" | "exporting" | "done" | "cancelled" | "error";
 
 export interface WizardState {
-  step: number;
   isLoggedIn: boolean;
   isLoggingIn: boolean;
   cookie: string;
@@ -49,8 +49,6 @@ export interface WizardState {
   dateEnd: string;
   ignoreDeleted: boolean;
   minTextLength: number;
-  limit: number;
-  exportFormat: ExportFormat;
   exportedFormats: ExportFormat[];
   outputDir: string;
   processStatus: ProcessStatus;
@@ -60,7 +58,7 @@ export interface WizardState {
   total: number;
   errorMessage?: string;
   logs: string[];
-  sourceType: "profile" | "favorites";
+  sourceType: SourceType;
   /** The finished backup in the chosen directory, when it is the current target's. */
   existingBackup: BackupMeta | null;
   /** The user asked for a download from the first page instead of an update of `existingBackup`. */
@@ -74,7 +72,6 @@ export interface WizardState {
 }
 
 export const INITIAL_STATE: WizardState = {
-  step: 0,
   isLoggedIn: false,
   isLoggingIn: false,
   cookie: "",
@@ -90,8 +87,6 @@ export const INITIAL_STATE: WizardState = {
   dateEnd: getTodayDate(),
   ignoreDeleted: true,
   minTextLength: 20,
-  limit: 1000,
-  exportFormat: "html",
   exportedFormats: [],
   outputDir: "",
   processStatus: "idle",
@@ -108,9 +103,6 @@ export const INITIAL_STATE: WizardState = {
 };
 
 export type WizardAction =
-  | { type: "SET_STEP"; step: number }
-  | { type: "NEXT_STEP" }
-  | { type: "PREV_STEP" }
   | { type: "LOGIN_START" }
   | { type: "LOGIN_CANCEL" }
   | { type: "SET_COOKIE"; cookie: string }
@@ -127,11 +119,9 @@ export type WizardAction =
   | { type: "SET_DATE_END"; date: string }
   | { type: "SET_IGNORE_DELETED"; value: boolean }
   | { type: "SET_MIN_TEXT_LENGTH"; value: number }
-  | { type: "SET_LIMIT"; value: number }
-  | { type: "SET_EXPORT_FORMAT"; format: ExportFormat }
   | { type: "MARK_EXPORTED"; format: ExportFormat }
   | { type: "SET_OUTPUT_DIR"; dir: string }
-  | { type: "SET_SOURCE_TYPE"; sourceType: "profile" | "favorites" }
+  | { type: "SET_SOURCE_TYPE"; sourceType: SourceType }
   | { type: "START_PROCESSING" }
   | { type: "UPDATE_PROGRESS"; phase: ProgressPhase; current: number; total: number; message: string }
   | { type: "DOWNLOAD_COMPLETE"; outcome?: DownloadOutcome }
@@ -143,8 +133,7 @@ export type WizardAction =
   | { type: "PROCESS_ERROR"; message: string }
   | { type: "PROCESS_CANCEL" }
   | { type: "CLOSE_PROCESSING" }
-  | { type: "ADD_LOG"; message: string }
-  | { type: "RESET" };
+  | { type: "ADD_LOG"; message: string };
 
 const MAX_LOGS = 200;
 
@@ -156,7 +145,6 @@ function appendLog(logs: string[], message: string): string[] {
 const PHASE_TEXT: Record<ProgressPhase, string> = {
   FetchingUserInfo: "正在获取用户信息",
   FetchingPostList: "正在获取微博列表",
-  FetchingLongText: "正在获取长文内容",
   DownloadingImages: "正在下载图片",
   Exporting: "正在导出文件",
   Complete: "导出完成",
@@ -168,15 +156,6 @@ const PHASE_TEXT: Record<ProgressPhase, string> = {
 
 export function wizardReducer(state: WizardState, action: WizardAction): WizardState {
   switch (action.type) {
-    case "SET_STEP":
-      return { ...state, step: action.step };
-
-    case "NEXT_STEP":
-      return { ...state, step: state.step + 1 };
-
-    case "PREV_STEP":
-      return { ...state, step: Math.max(0, state.step - 1) };
-
     case "LOGIN_START":
       return { ...state, isLoggingIn: true };
 
@@ -195,7 +174,6 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         username: action.username ?? state.username,
         currentUid: action.uid ?? state.currentUid,
         loginError: undefined,
-        step: state.step === 0 ? 1 : state.step,
       };
 
     case "SET_USERNAME":
@@ -218,7 +196,6 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         isLoggedIn: false,
         isLoggingIn: false,
         loginError: action.message,
-        step: 0,
         processStatus: "error",
         errorMessage: action.message,
       };
@@ -233,7 +210,6 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
         currentUid: "",
         usernameFetchFailed: false,
         loginError: undefined,
-        step: 0,
       };
 
     case "SET_PROFILE_URL":
@@ -259,12 +235,6 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
 
     case "SET_MIN_TEXT_LENGTH":
       return { ...state, minTextLength: action.value };
-
-    case "SET_LIMIT":
-      return { ...state, limit: action.value };
-
-    case "SET_EXPORT_FORMAT":
-      return { ...state, exportFormat: action.format };
 
     case "MARK_EXPORTED":
       return state.exportedFormats.includes(action.format)
@@ -445,15 +415,6 @@ export function wizardReducer(state: WizardState, action: WizardAction): WizardS
 
     case "ADD_LOG":
       return { ...state, logs: appendLog(state.logs, action.message) };
-
-    case "RESET":
-      return {
-        ...INITIAL_STATE,
-        isLoggedIn: state.isLoggedIn,
-        cookie: state.cookie,
-        username: state.username,
-        currentUid: state.currentUid,
-      };
 
     default:
       return state;

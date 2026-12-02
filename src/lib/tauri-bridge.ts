@@ -63,11 +63,6 @@ export async function inspectBackup(outputDir: string): Promise<BackupMeta | nul
   return await invoke<BackupMeta | null>("inspect_backup", { outputDir });
 }
 
-/** Whether the user has set a key for the AI analysis. */
-export async function getAiKeyStatus(): Promise<boolean> {
-  return await invoke<boolean>("get_ai_key_status");
-}
-
 /** Keeps the key for the AI analysis in the app's data directory. */
 export async function setAiKey(key: string): Promise<void> {
   await invoke("set_ai_key", { key });
@@ -89,15 +84,6 @@ export async function openOutputDir(dir: string): Promise<void> {
   await revealItemInDir(dir);
 }
 
-export async function hasSavedCookie(): Promise<boolean> {
-  return await invoke<boolean>("has_saved_cookie");
-}
-
-/** Returns the saved cookie if exists, empty string otherwise. More efficient than hasSavedCookie + loadSavedCookie. */
-export async function getSavedCookie(): Promise<string> {
-  return await invoke<string>("get_saved_cookie");
-}
-
 /** Returns the saved session (cookie + cached user profile) if exists. */
 export async function getSavedSession(): Promise<SavedSession | null> {
   return await invoke<SavedSession | null>("get_saved_session");
@@ -111,10 +97,6 @@ export async function getCurrentUserInfo(): Promise<UserProfile | null> {
 /** Look up a target blogger's profile for preview before downloading. */
 export async function lookupUserInfo(uid: string): Promise<UserProfile> {
   return await invoke<UserProfile>("lookup_user_info", { uid });
-}
-
-export async function loadSavedCookie(): Promise<string> {
-  return await invoke<string>("load_saved_cookie_cmd");
 }
 
 export async function clearSavedCookie(): Promise<void> {

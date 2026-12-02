@@ -12,8 +12,8 @@ use tauri::{
 
 use crate::error::AppError;
 use crate::models::{
-    ProgressEvent, ProgressPhase, RawFavProfile, RawHistoryMap, RawLongText, RawPost,
-    RawSearchProfile, RawUserInfo, UserProfile, WeiboImage, WeiboPost,
+    ProgressEvent, ProgressPhase, RawFavProfile, RawLongText, RawPost, RawSearchProfile,
+    RawUserInfo, UserProfile, WeiboImage, WeiboPost,
 };
 use crate::services::source::WeiboSource;
 use crate::state::AppState;
@@ -305,13 +305,6 @@ impl<R: Runtime> WeiboApiClient<R> {
         })
     }
 
-    /// Get current logged-in user info using state cookie.
-    pub async fn get_current_user_info(&self) -> Result<UserProfile, AppError> {
-        let state = self.app.state::<AppState>();
-        let cookie = state.get_cookie();
-        self.get_current_user_info_with_cookie(&cookie).await
-    }
-
     /// Get current logged-in user info with a specific cookie.
     /// Uses multiple reliable strategies:
     /// 1. `https://m.weibo.cn/api/config` -> extract `data.uid` -> `/ajax/profile/info?uid={uid}`
@@ -471,11 +464,6 @@ impl<R: Runtime> WeiboApiClient<R> {
         }
         let html = resp.text().await.ok()?;
         extract_uid_from_weibo_html(&html)
-    }
-
-    pub async fn get_history_map(&self, uid: &str) -> Result<RawHistoryMap, AppError> {
-        self.get_json("/ajax/profile/mbloghistory", &[("uid", uid.to_string())])
-            .await
     }
 
     pub async fn fetch_posts_page(
@@ -653,49 +641,6 @@ impl<R: Runtime> WeiboApiClient<R> {
             })
             .collect()
     }
-
-    pub async fn fetch_all_posts<F>(
-        &self,
-        uid: &str,
-        starttime: Option<i64>,
-        endtime: Option<i64>,
-        mut on_page: F,
-    ) -> Result<Vec<RawPost>, AppError>
-    where
-        F: FnMut(usize, usize) -> bool,
-    {
-        let mut all_posts = Vec::new();
-        let mut page: i64 = 1;
-        let mut total = 0i64;
-
-        loop {
-            let (posts, total_count) = self.fetch_posts_page(uid, page, starttime, endtime).await?;
-
-            if total == 0 {
-                total = total_count;
-            }
-
-            let total_pages = if total > 0 {
-                (total as f64 / posts.len().max(1) as f64).ceil() as usize
-            } else {
-                1
-            };
-
-            if posts.is_empty() {
-                break;
-            }
-
-            all_posts.extend(posts);
-
-            if !on_page(page as usize, total_pages.max(all_posts.len())) {
-                break;
-            }
-
-            page += 1;
-        }
-
-        Ok(all_posts)
-    }
 }
 
 /// Converts one raw post into the normalized shape the app stores and exports.
@@ -872,29 +817,6 @@ pub fn is_login_redirect_success(url_str: &str) -> bool {
         && !lower.contains("/login")
 }
 
-pub fn apply_saved_cookie_to_state(state: &AppState, cookie: Option<String>) -> Option<String> {
-    let restored = cookie.and_then(|value| {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    });
-
-    match restored {
-        Some(ref value) => state.set_cookie(value.clone()),
-        None => state.set_cookie(String::new()),
-    }
-
-    restored
-}
-
-pub fn restore_saved_cookie<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> Option<String> {
-    let restored = load_saved_cookie(app);
-    apply_saved_cookie_to_state(state, restored)
-}
-
 pub fn is_auth_invalid_response(status: reqwest::StatusCode, body: &str) -> bool {
     let body_lower = body.to_ascii_lowercase();
 
@@ -976,25 +898,7 @@ mod tests {
     use reqwest::StatusCode;
 
     use super::{is_retryable_status, preview_str, retry_delay, RetryConfig};
-    use crate::state::remaining_throttle_delay;
     use std::time::Duration;
-
-    #[test]
-    fn remaining_throttle_delay_never_underflows() {
-        let min = Duration::from_millis(1000);
-        assert_eq!(
-            remaining_throttle_delay(Duration::from_millis(300), min),
-            Some(Duration::from_millis(700))
-        );
-        assert_eq!(
-            remaining_throttle_delay(Duration::from_millis(1000), min),
-            None
-        );
-        assert_eq!(
-            remaining_throttle_delay(Duration::from_millis(2500), min),
-            None
-        );
-    }
 
     #[test]
     fn preview_str_handles_multibyte_utf8_safely() {

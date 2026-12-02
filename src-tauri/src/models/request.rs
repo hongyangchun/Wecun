@@ -35,7 +35,6 @@ pub struct DateRange {
 pub struct DownloadRequest {
     pub uid: String,
     pub source_type: SourceType,
-    pub cookie: String,
     pub filter: PostFilter,
     pub include_images: bool,
     pub date_range: DateRange,
@@ -43,8 +42,6 @@ pub struct DownloadRequest {
     pub ignore_deleted: bool,
     #[serde(default = "default_min_text_length")]
     pub min_text_length: usize,
-    #[serde(default = "default_limit")]
-    pub limit: usize,
     /// Download from the first page even when the output directory already holds a backup.
     #[serde(default)]
     pub fresh: bool,
@@ -52,10 +49,6 @@ pub struct DownloadRequest {
 
 fn default_min_text_length() -> usize {
     20
-}
-
-fn default_limit() -> usize {
-    1000
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

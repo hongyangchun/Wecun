@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 pub enum ProgressPhase {
     FetchingUserInfo,
     FetchingPostList,
-    FetchingLongText,
     DownloadingImages,
     Exporting,
     Complete,
