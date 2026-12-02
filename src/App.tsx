@@ -875,9 +875,6 @@ function AppShell() {
           </div>
         )}
 
-        {updateToast.status === "downloading" && getUpdateProgressPercent(updateToast.downloadedBytes, updateToast.totalBytes) === 100 && (
-          <div style={{ display: "none" }}>100%</div>
-        )}
       </div>
     </div>
   );

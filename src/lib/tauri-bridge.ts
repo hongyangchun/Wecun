@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { check } from "@tauri-apps/plugin-updater";
+import { check, type DownloadEvent } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import type {
   BackupMeta,
@@ -15,28 +15,8 @@ import type {
   UserProfile,
 } from "../types/contracts";
 
-export interface UpdateProgressStartedEvent {
-  event: "Started";
-  data: {
-    contentLength?: number;
-  };
-}
-
-export interface UpdateProgressChunkEvent {
-  event: "Progress";
-  data: {
-    chunkLength: number;
-  };
-}
-
-export interface UpdateProgressFinishedEvent {
-  event: "Finished";
-}
-
-export type UpdateProgressEvent =
-  | UpdateProgressStartedEvent
-  | UpdateProgressChunkEvent
-  | UpdateProgressFinishedEvent;
+/** What the updater reports while it downloads: "Started" (with the total size), "Progress" (a chunk), "Finished". */
+export type UpdateProgressEvent = DownloadEvent;
 
 export interface AppUpdate {
   version: string;
@@ -124,21 +104,7 @@ export async function checkForAppUpdate(): Promise<AppUpdate | null> {
     currentVersion: update.currentVersion,
     body: update.body,
     date: update.date,
-    downloadAndInstall: async (onEvent) => {
-      await update.downloadAndInstall((event) => {
-        if (event.event === "Started") {
-          onEvent({ event: "Started", data: { contentLength: event.data.contentLength } });
-          return;
-        }
-
-        if (event.event === "Progress") {
-          onEvent({ event: "Progress", data: { chunkLength: event.data.chunkLength } });
-          return;
-        }
-
-        onEvent({ event: "Finished" });
-      });
-    },
+    downloadAndInstall: (onEvent) => update.downloadAndInstall(onEvent),
   };
 }
 
