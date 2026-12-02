@@ -10,7 +10,7 @@
 | `cargo test` | 128 passed, 1 ignored | 112 passed, 1 ignored（减少的 16 条为已删除死代码/冗余接口的测试；`live_export_smoke` 已修复） |
 | `cargo fmt --check` | 224 处差异（代码从未格式化） | 0 处差异（CI 强制） |
 | `cargo clippy --all-targets -- -D warnings` | 9 warnings | 0 warnings（CI 强制） |
-| `tsc --noEmit` & `vite build` | 0 errors | 0 errors（dist JS 267 KB，移除 97 KB 无用 public 资源） |
+| `tsc --noEmit` & `vite build` | 0 errors | 0 errors（dist CSS 35.2 → 18.8 KB，dist JS 267 KB，移除 97 KB 无用 public 资源） |
 | `vitest run` | 105 passed (9 files) | 97 passed (9 files，减少的 8 条为已删废弃 reducer action 的测试) |
 | `npm run check:arch` | 不存在 | 14 rules OK（R1–R5、R7–R15，CI 强制） |
 | `npm run check:versions` | 存在（不含 Cargo.lock） | OK（4 处一致，`tauri.conf.json` 已去重） |
@@ -57,18 +57,17 @@
 - 收紧 `lib/local-storage.ts`、`hooks/useAppUpdater.ts` 内部符号导出面。
 - `scripts/check-architecture.mjs` 新增 R15（仅 `lib/local-storage.ts` 允许直接访问 `localStorage`），共 14 条自动规则。
 
-### D1 — 文档、ADR 与 AI 协作规范归一（本提交）
+### D1 — 文档、ADR 与 AI 协作规范归一（提交 0ebd6f1）
 - 重写严重过时的 `.github/copilot-instructions.md`，以 `docs/architecture/README.md` 为单一权威来源。
 - 修正 `README.md` 中的过时描述（导出格式数量、`obsidian/` 目录、`/ajax/favorites/all_fav`、Node/Rust 版本门槛、版本号检查处数、Smoke Checklist）。
 - 同步 `docs/architecture/README.md` 与实际模块/命令/规则完全一致。
 - 补充 3 篇核心 ADR（`0001` 边界守卫、`0002` 逐页管线与抽象、`0003` 版本与构建配置 SSOT）。
 
-## 待确认（需要产品 / 仓库所有权决策，暂不实施）
+### P1–P5 — 待确认收尾清理（提交 6287b78、8c10024 及本提交）
+- **P1**：卸载主应用无用的 `tailwindcss` 与 `@tailwindcss/vite`（-12 packages），`App.css` 改为原生 `:root` 变量 + `@layer base` 重置，产物 CSS 由 35.2 KB 降至 18.8 KB（-47%）。
+- **P2–P4**：删除重复的 `.sisyphus/plans/2026-04-08-plan-a-markdown-export-refactoring.md`、零引用原型脚本 `convert_weibo.py`、过时架构图 `wecun-architecture.svg` 及冗余公钥 `.tauri-signing-key.pub`。
+- **P5**：根目录补齐标准 MIT `LICENSE`，并同步 `docs/architecture/README.md`。
 
-| # | 事项 | 背景 | 建议 |
-|---|---|---|---|
-| P1 | 移除主应用 Tailwind（`tailwindcss`、`@tailwindcss/vite`） | 主应用 `src/` 无一处 Tailwind 工具类；`@import "tailwindcss"` 仅用于将 `@theme` 编译为 CSS 变量及附带 preflight reset。移除需用等价 `:root {}` 变量 + 显式 reset 替代，渲染细节需人工截图比对。 | 建议在可视化环境中截图比对后移除。 |
-| P2 | `.sisyphus/plans/2026-04-08-plan-a-markdown-export-refactoring.md` 与 `docs/superpowers/plans/…` 重复 | 同一计划存在两份且内容有分歧（`.sisyphus` 版多了已解决的说明段落且存在内部矛盾）。 | 保留 `docs/` 版作为历史文档，删除 `.sisyphus/` 副本。 |
-| P3 | `convert_weibo.py` | 仓库根目录独立的个人原型脚本（硬编码 `@本恰恰-_原创微博.html`），全仓零引用，已被应用内导出取代。 | 确认不再需要后删除。 |
-| P4 | `wecun-architecture.svg` 与 `.tauri-signing-key.pub` | `wecun-architecture.svg` 零引用且仍标注旧 "GLM API"；`.tauri-signing-key.pub` 内容与 `tauri.conf.json` 内公钥完全一致（仅注释不同）。 | 删除或按新架构重绘 `wecun-architecture.svg`；确认不需要本地备份公钥文件后移除 `.tauri-signing-key.pub`。 |
-| P5 | 根目录缺少 `LICENSE` 文件 | `README.md` 与 `landing/src/App.tsx` 均声明 MIT 协议，但仓库根目录无 `LICENSE` 文件。 | 按需补齐标准 MIT `LICENSE`。 |
+## 待确认
+
+当前无遗留待确认事项；全库高价值架构降熵、规范归一与模块解耦目标均已收敛。
