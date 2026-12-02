@@ -98,7 +98,7 @@ lib/local-storage.ts    纯函数：表单设置、最近目标 的读写
 lib/date.ts             纯函数：YYYY-MM-DD 与北京时区时间戳
 lib/app-config.ts       品牌与捐赠配置
 types/contracts.ts      IPC 契约镜像 + 前端联合类型（SourceType 等）
-App.css                 设计系统（@theme 令牌 + 组件类）。不再使用 Tailwind 工具类。
+App.css                 设计系统（:root 令牌 + @layer base 重置 + 组件类，不依赖 Tailwind）
 ```
 
 前端规则：
