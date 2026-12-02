@@ -1,7 +1,7 @@
 use std::fs;
 
 use wecun_lib::models::{RawFavProfile, RawLongText, RawSearchProfile, RawUserInfo};
-use wecun_lib::services::weibo_api::WeiboApiClient;
+use wecun_lib::services::post::to_weibo_post;
 
 fn load_fixture(name: &str) -> String {
     let path = format!(
@@ -53,7 +53,7 @@ fn test_normalize_post() {
     let raw: RawSearchProfile = serde_json::from_str(&json).unwrap();
     let list = raw.data.list.unwrap();
 
-    let post = WeiboApiClient::<tauri::Wry>::normalize_post(&list[0], "1738498871");
+    let post = to_weibo_post(&list[0], "1738498871");
 
     assert_eq!(post.mblogid, "Oabc123def");
     assert_eq!(post.author, "测试用户");
@@ -70,7 +70,7 @@ fn test_normalize_repost() {
     let raw: RawSearchProfile = serde_json::from_str(&json).unwrap();
     let list = raw.data.list.unwrap();
 
-    let post = WeiboApiClient::<tauri::Wry>::normalize_post(&list[1], "1738498871");
+    let post = to_weibo_post(&list[1], "1738498871");
 
     assert!(post.is_repost);
     assert_eq!(post.repost_user, Some("原作者".to_string()));
@@ -89,7 +89,7 @@ fn test_image_url_https_prefix() {
     let raw: RawSearchProfile = serde_json::from_str(&json).unwrap();
     let list = raw.data.list.unwrap();
 
-    let post = WeiboApiClient::<tauri::Wry>::normalize_post(&list[0], "1738498871");
+    let post = to_weibo_post(&list[0], "1738498871");
 
     assert!(post.images[0].original_url.starts_with("http"));
 }
@@ -143,7 +143,7 @@ fn test_normalize_favorites_post_with_empty_uid() {
     let raw: RawFavProfile = serde_json::from_str(&json).unwrap();
     let list = raw.data.unwrap();
 
-    let post = WeiboApiClient::<tauri::Wry>::normalize_post(&list[0], "");
+    let post = to_weibo_post(&list[0], "");
 
     assert_eq!(post.mblogid, "Ofav001abc");
     assert_eq!(post.author, "被收藏的博主");

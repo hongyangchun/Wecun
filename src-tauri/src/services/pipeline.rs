@@ -11,19 +11,20 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::error::AppError;
+use crate::events;
 use crate::models::{
     BackupMeta, CheckpointMeta, DownloadRequest, ExportContext, PostFilter, ProgressEvent,
     ProgressPhase, RawPost, SourceType, UserProfile, WeiboPost,
 };
 use crate::services::cache;
-use crate::services::downloader::{
-    count_visible_chars, format_date_range_label, image_extension, needs_long_text,
-    normalize_raw_post_for_export, parse_weibo_date_to_timestamp,
-};
 use crate::services::file_naming::{dedupe_filenames, post_filename};
-use crate::services::image_store::ImageStoreService;
+use crate::services::image_store::download_images_concurrent;
+use crate::services::post::{
+    count_visible_chars, format_date_range_label, image_extension, needs_long_text,
+    normalize_raw_post_for_export, parse_weibo_date_to_timestamp, to_weibo_post,
+};
 use crate::services::source::{ProgressSink, WeiboSource};
-use crate::services::weibo_api::{to_weibo_post, WeiboApiClient};
+use crate::services::weibo::WeiboApiClient;
 use crate::state::AppState;
 
 /// What a download run actually produced, so the UI can report "done" honestly.
@@ -74,16 +75,13 @@ impl DownloadOutcome {
     }
 }
 
-#[derive(Default)]
-pub struct DownloadService;
-
 /// Reports progress to the app window.
 struct AppSink<'a, R: Runtime>(&'a AppHandle<R>);
 
 impl<R: Runtime> ProgressSink for AppSink<'_, R> {
     fn emit(&self, phase: ProgressPhase, current: usize, total: usize, message: &str) {
         let _ = self.0.emit(
-            "download-progress",
+            events::DOWNLOAD_PROGRESS,
             ProgressEvent::new(phase, current, total, message),
         );
     }
@@ -102,391 +100,387 @@ const MAX_REPEATED_PAGES: usize = 3;
 /// Every failed long text is counted; only the first few are reported to the log one by one.
 const MAX_LOGGED_LONG_TEXT_FAILURES: usize = 3;
 
-impl DownloadService {
-    pub fn new() -> Self {
-        Self
-    }
+/// Runs a download against Weibo and reports to the app window.
+pub async fn run<R: Runtime>(
+    request: &DownloadRequest,
+    state: &AppState,
+    app: &AppHandle<R>,
+) -> Result<DownloadOutcome, AppError> {
+    state.clear_cancel();
 
-    pub async fn run<R: Runtime>(
-        &self,
-        request: &DownloadRequest,
-        state: &AppState,
-        app: &AppHandle<R>,
-    ) -> Result<DownloadOutcome, AppError> {
-        state.clear_cancel();
+    let client = WeiboApiClient::new(app.clone());
+    let sink = AppSink(app);
+    let result = run_with(request, state, &client, &sink).await;
 
-        let client = WeiboApiClient::new(app.clone());
-        let sink = AppSink(app);
-        let result = self.run_with(request, state, &client, &sink).await;
-
-        if let Err(error) = &result {
-            if !matches!(error, AppError::Cancelled) {
-                sink.emit(ProgressPhase::Error, 0, 0, &format!("下载失败: {error}"));
-            }
+    if let Err(error) = &result {
+        if !matches!(error, AppError::Cancelled) {
+            sink.emit(ProgressPhase::Error, 0, 0, &format!("下载失败: {error}"));
         }
-
-        result
     }
+
+    result
 }
 
-impl DownloadService {
-    /// Runs a download against any data source. `run` is this with the real client and the app window.
-    pub async fn run_with<S: WeiboSource>(
-        &self,
-        request: &DownloadRequest,
-        state: &AppState,
-        source: &S,
-        sink: &dyn ProgressSink,
-    ) -> Result<DownloadOutcome, AppError> {
-        sink.emit(ProgressPhase::FetchingUserInfo, 0, 1, "正在获取用户信息...");
+/// Runs a download against any data source. [`run`] is this with the real client and the window.
+pub async fn run_with<S: WeiboSource>(
+    request: &DownloadRequest,
+    state: &AppState,
+    source: &S,
+    sink: &dyn ProgressSink,
+) -> Result<DownloadOutcome, AppError> {
+    sink.emit(ProgressPhase::FetchingUserInfo, 0, 1, "正在获取用户信息...");
 
-        let user = match request.source_type {
-            SourceType::Profile => source.get_user_info(&request.uid).await?,
-            SourceType::Favorites => UserProfile {
-                uid: "favorites".to_string(),
-                screen_name: "我的收藏".to_string(),
-            },
-        };
+    let user = match request.source_type {
+        SourceType::Profile => source.get_user_info(&request.uid).await?,
+        SourceType::Favorites => UserProfile {
+            uid: "favorites".to_string(),
+            screen_name: ExportContext::FAVORITES_AUTHOR.to_string(),
+        },
+    };
 
-        sink.emit(
-            ProgressPhase::FetchingUserInfo,
-            1,
-            1,
-            &format!("用户: {}", user.screen_name),
-        );
+    sink.emit(
+        ProgressPhase::FetchingUserInfo,
+        1,
+        1,
+        &format!("用户: {}", user.screen_name),
+    );
 
-        let starttime = request.date_range.start_timestamp;
-        let endtime = request.date_range.end_timestamp;
-        let export_context = ExportContext {
-            date_range_label: format_date_range_label(starttime, endtime),
-            type_label: match request.source_type {
-                SourceType::Profile => "微博备份",
-                SourceType::Favorites => "收藏微博",
-            }
-            .to_string(),
-        };
-        let context = RunContext {
-            request,
-            state,
-            source,
-            sink,
-            export_context: &export_context,
-        };
+    let starttime = request.date_range.start_timestamp;
+    let endtime = request.date_range.end_timestamp;
+    let export_context = ExportContext {
+        date_range_label: format_date_range_label(starttime, endtime),
+        type_label: match request.source_type {
+            SourceType::Profile => ExportContext::PROFILE_TYPE_LABEL,
+            SourceType::Favorites => ExportContext::FAVORITES_TYPE_LABEL,
+        }
+        .to_string(),
+    };
+    let context = RunContext {
+        request,
+        state,
+        source,
+        sink,
+        export_context: &export_context,
+    };
 
-        let (mut walk, first_page, started_over) = WalkState::start(&context).await;
-        let mut page = first_page as i64;
+    let (mut walk, first_page, started_over) = WalkState::start(&context).await;
+    let mut page = first_page as i64;
 
-        // `Ok` means the walk reached the end of the timeline, or as far as it usefully could.
-        let walked = loop {
-            if state.is_cancelled() {
-                break Err(AppError::Cancelled);
-            }
+    // `Ok` means the walk reached the end of the timeline, or as far as it usefully could.
+    let walked = loop {
+        if state.is_cancelled() {
+            break Err(AppError::Cancelled);
+        }
 
-            match self.handle_page(&context, &mut walk, page).await {
-                Ok(PageStep::Continue) => {}
-                Ok(PageStep::Finished(reason)) => break Ok(reason),
-                Err(error) => break Err(error),
-            }
+        match handle_page(&context, &mut walk, page).await {
+            Ok(PageStep::Continue) => {}
+            Ok(PageStep::Finished(reason)) => break Ok(reason),
+            Err(error) => break Err(error),
+        }
 
-            page += 1;
-        };
+        page += 1;
+    };
 
-        // Leave a resumable checkpoint behind whatever interrupted the walk.
-        let stopped_early = match walked {
-            Ok(reason) => {
-                walk.save_checkpoint(&context).await?;
+    // Leave a resumable checkpoint behind whatever interrupted the walk.
+    let stopped_early = match walked {
+        Ok(reason) => {
+            walk.save_checkpoint(&context).await?;
+            walk.checkpoint_on_disk = Some((walk.last_page, walk.posts.len()));
+            reason
+        }
+        Err(error) => {
+            if walk.dirty && walk.save_checkpoint(&context).await.is_ok() {
                 walk.checkpoint_on_disk = Some((walk.last_page, walk.posts.len()));
-                reason
+                walk.dirty = false;
             }
-            Err(error) => {
-                if walk.dirty && walk.save_checkpoint(&context).await.is_ok() {
-                    walk.checkpoint_on_disk = Some((walk.last_page, walk.posts.len()));
-                    walk.dirty = false;
-                }
-                log::error!("download stopped: {error}");
-                // A failing write must not hide the error that ended the walk, and "your progress is
-                // saved" may only be said when a checkpoint really is on disk.
-                if matches!(error, AppError::Cancelled) {
-                    report_cancelled(sink, &walk);
-                } else {
-                    report_progress_saved(sink, &walk);
-                }
-                return Err(error);
+            log::error!("download stopped: {error}");
+            // A failing write must not hide the error that ended the walk, and "your progress is
+            // saved" may only be said when a checkpoint really is on disk.
+            if matches!(error, AppError::Cancelled) {
+                report_cancelled(sink, &walk);
+            } else {
+                report_progress_saved(sink, &walk);
             }
-        };
-
-        // An update appends what it finds after the posts it started from, and a resumed walk reads
-        // one page again and appends what it finds there, so newer posts can arrive after older
-        // ones. They belong in front of the old ones; a profile timeline is then put back in
-        // post-time order on top of that.
-        if walk.base_len > 0 {
-            let mut new_posts = walk.posts.split_off(walk.base_len);
-            // In the order the walk first saw them: a resumed update finds posts above the ones an
-            // earlier attempt saved, and those are newer.
-            new_posts.sort_by_key(|post| {
-                walk.sighting_index
-                    .get(&post.mblogid)
-                    .copied()
-                    .unwrap_or(usize::MAX)
-            });
-            walk.posts.splice(0..0, new_posts);
-        }
-        if matches!(request.source_type, SourceType::Profile) {
-            walk.posts = in_timeline_order(std::mem::take(&mut walk.posts));
-        }
-
-        // Overlapping pages must never leave duplicates in the saved posts.
-        let mut seen = HashSet::new();
-        walk.posts.retain(|post| seen.insert(post.mblogid.clone()));
-
-        let mut image_failed = 0;
-        if request.include_images {
-            match self
-                .download_images(&context, &mut walk.posts, &mut image_failed)
-                .await
-            {
-                Err(error @ AppError::Cancelled) => {
-                    report_cancelled(sink, &walk);
-                    return Err(error);
-                }
-                Err(error) => {
-                    report_progress_saved(sink, &walk);
-                    return Err(error);
-                }
-                Ok(()) => {}
-            }
-        }
-
-        let backup = BackupMeta {
-            uid: request.uid.clone(),
-            source_type: request.source_type.clone(),
-            post_count: walk.posts.len(),
-            author: match request.source_type {
-                SourceType::Profile => user.screen_name.clone(),
-                SourceType::Favorites => "我的收藏".to_string(),
-            },
-            filter: request.filter.clone(),
-            min_text_length: request.min_text_length,
-            ignore_deleted: request.ignore_deleted,
-            start_timestamp: request.date_range.start_timestamp,
-            end_timestamp: request.date_range.end_timestamp,
-        };
-        if let Err(error) = cache::save_finished_backup(
-            &walk.posts,
-            &request.output_dir,
-            export_context,
-            &backup,
-            walk.sorted_skipped(),
-        )
-        .await
-        {
-            report_progress_saved(sink, &walk);
             return Err(error);
         }
+    };
 
-        let outcome = DownloadOutcome {
-            saved: walk.posts.len(),
-            long_text_failed: walk.long_text_failed,
-            image_failed,
-            resumed_from_page: walk.resumed_from_page,
-            stopped_early,
-            added: walk.updating.then(|| walk.posts.len() - walk.base_len),
-            unchanged: if walk.updating { walk.base_len } else { 0 },
-            started_over,
-        };
-        log::info!("download finished: {}", outcome.summary());
-        if let Some(page) = outcome.resumed_from_page {
-            log::info!("this run continued from page {page}");
-        }
-        Ok(outcome)
+    // An update appends what it finds after the posts it started from, and a resumed walk reads
+    // one page again and appends what it finds there, so newer posts can arrive after older
+    // ones. They belong in front of the old ones; a profile timeline is then put back in
+    // post-time order on top of that.
+    if walk.base_len > 0 {
+        let mut new_posts = walk.posts.split_off(walk.base_len);
+        // In the order the walk first saw them: a resumed update finds posts above the ones an
+        // earlier attempt saved, and those are newer.
+        new_posts.sort_by_key(|post| {
+            walk.sighting_index
+                .get(&post.mblogid)
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+        walk.posts.splice(0..0, new_posts);
+    }
+    if matches!(request.source_type, SourceType::Profile) {
+        walk.posts = in_timeline_order(std::mem::take(&mut walk.posts));
     }
 
-    /// Fetches one page and handles everything on it before the walk may move on.
-    async fn handle_page<S: WeiboSource>(
-        &self,
-        context: &RunContext<'_, S>,
-        walk: &mut WalkState,
-        page: i64,
-    ) -> Result<PageStep, AppError> {
-        let request = context.request;
-        let starttime = request.date_range.start_timestamp;
-        let endtime = request.date_range.end_timestamp;
+    // Overlapping pages must never leave duplicates in the saved posts.
+    let mut seen = HashSet::new();
+    walk.posts.retain(|post| seen.insert(post.mblogid.clone()));
 
-        let (raw_posts, api_total) = match request.source_type {
-            SourceType::Profile => context.source.fetch_posts_page(&request.uid, page).await?,
-            SourceType::Favorites => {
-                context
-                    .source
-                    .fetch_favorites_page(page, starttime, endtime)
-                    .await?
+    let mut image_failed = 0;
+    if request.include_images {
+        match download_images(&context, &mut walk.posts, &mut image_failed).await {
+            Err(error @ AppError::Cancelled) => {
+                report_cancelled(sink, &walk);
+                return Err(error);
             }
-        };
-        if walk.api_total <= 0 && api_total > 0 {
-            walk.api_total = api_total;
-        }
-
-        if raw_posts.is_empty() {
-            walk.empty_pages += 1;
-            if walk.empty_pages >= MAX_EMPTY_PAGES {
-                return Ok(PageStep::Finished(None));
+            Err(error) => {
+                report_progress_saved(sink, &walk);
+                return Err(error);
             }
-            return Ok(PageStep::Continue);
+            Ok(()) => {}
         }
-        walk.empty_pages = 0;
+    }
 
-        // A page made entirely of posts older than the start date means everything below it is out of range.
-        if let Some(start) =
-            starttime.filter(|_| matches!(request.source_type, SourceType::Profile))
-        {
-            let all_older = raw_posts.iter().all(|post| {
-                matches!(parse_weibo_date_to_timestamp(&post.created_at), ts if ts > 0 && ts < start)
-            });
-            if all_older {
-                return Ok(PageStep::Finished(None));
+    let backup = BackupMeta {
+        uid: request.uid.clone(),
+        source_type: request.source_type.clone(),
+        post_count: walk.posts.len(),
+        author: match request.source_type {
+            SourceType::Profile => user.screen_name.clone(),
+            SourceType::Favorites => ExportContext::FAVORITES_AUTHOR.to_string(),
+        },
+        filter: request.filter.clone(),
+        min_text_length: request.min_text_length,
+        ignore_deleted: request.ignore_deleted,
+        start_timestamp: request.date_range.start_timestamp,
+        end_timestamp: request.date_range.end_timestamp,
+    };
+    if let Err(error) = cache::save_finished_backup(
+        &walk.posts,
+        &request.output_dir,
+        export_context,
+        &backup,
+        walk.sorted_skipped(),
+    )
+    .await
+    {
+        report_progress_saved(sink, &walk);
+        return Err(error);
+    }
+
+    let outcome = DownloadOutcome {
+        saved: walk.posts.len(),
+        long_text_failed: walk.long_text_failed,
+        image_failed,
+        resumed_from_page: walk.resumed_from_page,
+        stopped_early,
+        added: walk.updating.then(|| walk.posts.len() - walk.base_len),
+        unchanged: if walk.updating { walk.base_len } else { 0 },
+        started_over,
+    };
+    log::info!("download finished: {}", outcome.summary());
+    if let Some(page) = outcome.resumed_from_page {
+        log::info!("this run continued from page {page}");
+    }
+    Ok(outcome)
+}
+
+/// Fetches one page and handles everything on it before the walk may move on.
+async fn handle_page<S: WeiboSource>(
+    context: &RunContext<'_, S>,
+    walk: &mut WalkState,
+    page: i64,
+) -> Result<PageStep, AppError> {
+    let request = context.request;
+    let starttime = request.date_range.start_timestamp;
+    let endtime = request.date_range.end_timestamp;
+
+    let (raw_posts, api_total) = match request.source_type {
+        SourceType::Profile => context.source.fetch_posts_page(&request.uid, page).await?,
+        SourceType::Favorites => context.source.fetch_favorites_page(page).await?,
+    };
+    if walk.api_total <= 0 && api_total > 0 {
+        walk.api_total = api_total;
+    }
+
+    if raw_posts.is_empty() {
+        walk.empty_pages += 1;
+        if walk.empty_pages >= MAX_EMPTY_PAGES {
+            return Ok(PageStep::Finished(None));
+        }
+        return Ok(PageStep::Continue);
+    }
+    walk.empty_pages = 0;
+
+    // A page made entirely of posts older than the start date means everything below it is out of range.
+    if let Some(start) = starttime.filter(|_| matches!(request.source_type, SourceType::Profile)) {
+        let all_older = raw_posts.iter().all(|post| {
+            matches!(parse_weibo_date_to_timestamp(&post.created_at), ts if ts > 0 && ts < start)
+        });
+        if all_older {
+            return Ok(PageStep::Finished(None));
+        }
+    }
+
+    for post in &raw_posts {
+        if !post.created_at.is_empty() && parse_weibo_date_to_timestamp(&post.created_at) == 0 {
+            context.report_note(
+                walk,
+                &format!("警告：无法解析日期 \"{}\"，已保留该微博", post.created_at),
+            );
+        }
+    }
+
+    let in_range: Vec<RawPost> = raw_posts
+        .into_iter()
+        .filter(|post| in_date_range(&post.created_at, starttime, endtime))
+        .collect();
+    let in_range_count = in_range.len();
+    let base_handled = |post: &RawPost| {
+        walk.base_ids.contains(&post.mblogid) || walk.base_skipped.contains(&post.mblogid)
+    };
+    // Whether the backup being updated went through this whole page. Only that ends an update:
+    // pages only get older from here, and that backup went through all of them. What this run
+    // itself went through (pages it read before an interruption, new posts it left out) does
+    // not: there may be more below.
+    let all_base_handled = in_range.iter().all(&base_handled);
+    if walk.updating {
+        for post in &in_range {
+            if !base_handled(post) {
+                let next = walk.sighting_index.len();
+                walk.sighting_index
+                    .entry(post.mblogid.clone())
+                    .or_insert(next);
             }
         }
+    }
+    let first_time: Vec<RawPost> = in_range
+        .into_iter()
+        .filter(|post| {
+            !walk.existing_ids.contains(&post.mblogid)
+                && !walk.base_skipped.contains(&post.mblogid)
+                && !walk.run_skipped.contains(&post.mblogid)
+        })
+        .collect();
 
-        for post in &raw_posts {
-            if !post.created_at.is_empty() && parse_weibo_date_to_timestamp(&post.created_at) == 0 {
-                context.report_note(
-                    walk,
-                    &format!("警告：无法解析日期 \"{}\"，已保留该微博", post.created_at),
-                );
-            }
-        }
-
-        let in_range: Vec<RawPost> = raw_posts
-            .into_iter()
-            .filter(|post| in_date_range(&post.created_at, starttime, endtime))
-            .collect();
-        let in_range_count = in_range.len();
-        let base_handled = |post: &RawPost| {
-            walk.base_ids.contains(&post.mblogid) || walk.base_skipped.contains(&post.mblogid)
-        };
-        // Whether the backup being updated went through this whole page. Only that ends an update:
-        // pages only get older from here, and that backup went through all of them. What this run
-        // itself went through (pages it read before an interruption, new posts it left out) does
-        // not: there may be more below.
-        let all_base_handled = in_range.iter().all(&base_handled);
+    // Pages that are entirely out of range are not a sign of trouble.
+    if in_range_count > 0 && first_time.is_empty() {
         if walk.updating {
-            for post in &in_range {
-                if !base_handled(post) {
-                    let next = walk.sighting_index.len();
-                    walk.sighting_index
-                        .entry(post.mblogid.clone())
-                        .or_insert(next);
-                }
-            }
-        }
-        let first_time: Vec<RawPost> = in_range
-            .into_iter()
-            .filter(|post| {
-                !walk.existing_ids.contains(&post.mblogid)
-                    && !walk.base_skipped.contains(&post.mblogid)
-                    && !walk.run_skipped.contains(&post.mblogid)
-            })
-            .collect();
-
-        // Pages that are entirely out of range are not a sign of trouble.
-        if in_range_count > 0 && first_time.is_empty() {
-            if walk.updating {
-                if all_base_handled {
-                    return Ok(PageStep::Finished(None));
-                }
-                return Ok(PageStep::Continue);
-            }
-            walk.repeated_pages += 1;
-            if walk.repeated_pages >= MAX_REPEATED_PAGES {
-                return Ok(PageStep::Finished(Some(format!(
-                    "微博接口连续 {MAX_REPEATED_PAGES} 页只返回已保存过的微博，已提前结束"
-                ))));
+            if all_base_handled {
+                return Ok(PageStep::Finished(None));
             }
             return Ok(PageStep::Continue);
         }
-        walk.repeated_pages = 0;
-
-        let new_posts = first_time.len();
-        walk.total_fetched += new_posts;
-        let mut fresh = Vec::with_capacity(first_time.len());
-        for post in first_time {
-            if request.ignore_deleted && post.user.is_none() {
-                // Left out on purpose. Remember it, or every update comes back to it.
-                walk.run_skipped.insert(post.mblogid);
-                continue;
-            }
-            fresh.push(post);
+        walk.repeated_pages += 1;
+        if walk.repeated_pages >= MAX_REPEATED_PAGES {
+            return Ok(PageStep::Finished(Some(format!(
+                "微博接口连续 {MAX_REPEATED_PAGES} 页只返回已保存过的微博，已提前结束"
+            ))));
         }
-        self.process_posts(context, walk, fresh, page).await?;
+        return Ok(PageStep::Continue);
+    }
+    walk.repeated_pages = 0;
 
-        // The page is fully handled, so a checkpoint may resume after it.
-        walk.last_page = page as usize;
-        walk.dirty = true;
-        let progress_note = if walk.updating {
-            format!("已发现 {} 条新微博", walk.posts.len() - walk.base_len)
-        } else {
-            format!("已获取 {} 条微博", walk.total_fetched)
-        };
-        context.report_page(walk, page, &progress_note);
-        log::debug!(
-            "page {page} handled: {new_posts} new posts, {} saved in total",
-            walk.posts.len()
-        );
-
-        if walk.posts_since_checkpoint >= CHECKPOINT_EVERY_POSTS
-            || walk.last_checkpoint_at.elapsed() >= CHECKPOINT_EVERY
-        {
-            // A failed periodic write is retried on a later page; the final one reports the error.
-            if walk.save_checkpoint(context).await.is_ok() {
-                walk.last_checkpoint_at = Instant::now();
-                walk.posts_since_checkpoint = 0;
-                walk.dirty = false;
-                walk.checkpoint_on_disk = Some((walk.last_page, walk.posts.len()));
-            }
+    let new_posts = first_time.len();
+    walk.total_fetched += new_posts;
+    let mut fresh = Vec::with_capacity(first_time.len());
+    for post in first_time {
+        if request.ignore_deleted && post.user.is_none() {
+            // Left out on purpose. Remember it, or every update comes back to it.
+            walk.run_skipped.insert(post.mblogid);
+            continue;
         }
+        fresh.push(post);
+    }
+    process_posts(context, walk, fresh, page).await?;
 
-        Ok(PageStep::Continue)
+    // The page is fully handled, so a checkpoint may resume after it.
+    walk.last_page = page as usize;
+    walk.dirty = true;
+    let progress_note = if walk.updating {
+        format!("已发现 {} 条新微博", walk.posts.len() - walk.base_len)
+    } else {
+        format!("已获取 {} 条微博", walk.total_fetched)
+    };
+    context.report_page(walk, page, &progress_note);
+    log::debug!(
+        "page {page} handled: {new_posts} new posts, {} saved in total",
+        walk.posts.len()
+    );
+
+    if walk.posts_since_checkpoint >= CHECKPOINT_EVERY_POSTS
+        || walk.last_checkpoint_at.elapsed() >= CHECKPOINT_EVERY
+    {
+        // A failed periodic write is retried on a later page; the final one reports the error.
+        if walk.save_checkpoint(context).await.is_ok() {
+            walk.last_checkpoint_at = Instant::now();
+            walk.posts_since_checkpoint = 0;
+            walk.dirty = false;
+            walk.checkpoint_on_disk = Some((walk.last_page, walk.posts.len()));
+        }
     }
 
-    /// Expands long posts, converts and filters one page of posts, appending what is kept to `walk.posts`.
-    async fn process_posts<S: WeiboSource>(
-        &self,
-        context: &RunContext<'_, S>,
-        walk: &mut WalkState,
-        raw_posts: Vec<RawPost>,
-        page: i64,
-    ) -> Result<(), AppError> {
-        let request = context.request;
+    Ok(PageStep::Continue)
+}
 
-        // Reposts are dropped by the "original only" filter before any request is made for them.
-        let original_only = matches!(request.filter, PostFilter::Original);
-        let candidates: Vec<RawPost> = raw_posts
-            .into_iter()
-            .filter(|raw| {
-                let left_out = original_only && raw.retweeted_status.is_some();
-                if left_out {
-                    // Reposts are dropped before any request is made for them, and an update must not
-                    // take them for something new.
-                    walk.run_skipped.insert(raw.mblogid.clone());
-                }
-                !left_out
-            })
-            .collect();
-        let mut long_texts_total = 0;
-        for raw in &candidates {
-            if needs_long_text(raw) {
-                long_texts_total += 1;
+/// Expands long posts, converts and filters one page of posts, appending what is kept to `walk.posts`.
+async fn process_posts<S: WeiboSource>(
+    context: &RunContext<'_, S>,
+    walk: &mut WalkState,
+    raw_posts: Vec<RawPost>,
+    page: i64,
+) -> Result<(), AppError> {
+    let request = context.request;
+
+    // Reposts are dropped by the "original only" filter before any request is made for them.
+    let original_only = matches!(request.filter, PostFilter::Original);
+    let candidates: Vec<RawPost> = raw_posts
+        .into_iter()
+        .filter(|raw| {
+            let left_out = original_only && raw.retweeted_status.is_some();
+            if left_out {
+                // Reposts are dropped before any request is made for them, and an update must not
+                // take them for something new.
+                walk.run_skipped.insert(raw.mblogid.clone());
             }
-            if raw.retweeted_status.as_deref().is_some_and(needs_long_text) {
-                long_texts_total += 1;
-            }
+            !left_out
+        })
+        .collect();
+    let mut long_texts_total = 0;
+    for raw in &candidates {
+        if needs_long_text(raw) {
+            long_texts_total += 1;
         }
+        if raw.retweeted_status.as_deref().is_some_and(needs_long_text) {
+            long_texts_total += 1;
+        }
+    }
 
-        let mut long_texts_done = 0;
-        for raw in candidates {
-            let failures_before = walk.long_text_failed;
-            let top_level_long_text = if needs_long_text(&raw) {
-                let says_it_is_long = raw.is_long_text == Some(true);
-                let text = fetch_long_text(context, walk, &raw.mblogid, says_it_is_long).await?;
+    let mut long_texts_done = 0;
+    for raw in candidates {
+        let failures_before = walk.long_text_failed;
+        let top_level_long_text = if needs_long_text(&raw) {
+            let says_it_is_long = raw.is_long_text == Some(true);
+            let text = fetch_long_text(context, walk, &raw.mblogid, says_it_is_long).await?;
+            long_texts_done += 1;
+            context.report_page(
+                walk,
+                page,
+                &format!("正在获取长微博全文 {long_texts_done}/{long_texts_total}"),
+            );
+            text
+        } else {
+            None
+        };
+
+        let retweeted_long_text = match raw.retweeted_status.as_deref() {
+            Some(retweeted) if needs_long_text(retweeted) => {
+                let says_it_is_long = retweeted.is_long_text == Some(true);
+                let text =
+                    fetch_long_text(context, walk, &retweeted.mblogid, says_it_is_long).await?;
                 long_texts_done += 1;
                 context.report_page(
                     walk,
@@ -494,143 +488,125 @@ impl DownloadService {
                     &format!("正在获取长微博全文 {long_texts_done}/{long_texts_total}"),
                 );
                 text
-            } else {
-                None
-            };
-
-            let retweeted_long_text = match raw.retweeted_status.as_deref() {
-                Some(retweeted) if needs_long_text(retweeted) => {
-                    let says_it_is_long = retweeted.is_long_text == Some(true);
-                    let text =
-                        fetch_long_text(context, walk, &retweeted.mblogid, says_it_is_long).await?;
-                    long_texts_done += 1;
-                    context.report_page(
-                        walk,
-                        page,
-                        &format!("正在获取长微博全文 {long_texts_done}/{long_texts_total}"),
-                    );
-                    text
-                }
-                _ => None,
-            };
-
-            let uid_for_normalize = match request.source_type {
-                SourceType::Profile => request.uid.as_str(),
-                SourceType::Favorites => "",
-            };
-            let normalized =
-                normalize_raw_post_for_export(raw, top_level_long_text, retweeted_long_text);
-            let post = to_weibo_post(&normalized, uid_for_normalize);
-
-            // Only the profile mode has the length filter, and only after long posts are expanded.
-            if matches!(request.source_type, SourceType::Profile)
-                && request.min_text_length > 0
-                && count_visible_chars(&post.text) < request.min_text_length
-            {
-                // Nothing of this post is kept, so nothing of it was kept truncated. An update must
-                // not take it for something new either, unless the length was judged on an incomplete
-                // text because the full one could not be fetched: a later update gets another chance.
-                let judged_on_complete_text = walk.long_text_failed == failures_before;
-                walk.long_text_failed = failures_before;
-                if judged_on_complete_text {
-                    walk.run_skipped.insert(post.mblogid);
-                }
-                continue;
             }
-            if !walk.existing_ids.insert(post.mblogid.clone()) {
-                continue;
+            _ => None,
+        };
+
+        let uid_for_normalize = match request.source_type {
+            SourceType::Profile => request.uid.as_str(),
+            SourceType::Favorites => "",
+        };
+        let normalized =
+            normalize_raw_post_for_export(raw, top_level_long_text, retweeted_long_text);
+        let post = to_weibo_post(&normalized, uid_for_normalize);
+
+        // Only the profile mode has the length filter, and only after long posts are expanded.
+        if matches!(request.source_type, SourceType::Profile)
+            && request.min_text_length > 0
+            && count_visible_chars(&post.text) < request.min_text_length
+        {
+            // Nothing of this post is kept, so nothing of it was kept truncated. An update must
+            // not take it for something new either, unless the length was judged on an incomplete
+            // text because the full one could not be fetched: a later update gets another chance.
+            let judged_on_complete_text = walk.long_text_failed == failures_before;
+            walk.long_text_failed = failures_before;
+            if judged_on_complete_text {
+                walk.run_skipped.insert(post.mblogid);
             }
-            walk.posts.push(post);
-            walk.posts_since_checkpoint += 1;
-            walk.dirty = true;
+            continue;
         }
-
-        Ok(())
+        if !walk.existing_ids.insert(post.mblogid.clone()) {
+            continue;
+        }
+        walk.posts.push(post);
+        walk.posts_since_checkpoint += 1;
+        walk.dirty = true;
     }
 
-    /// Downloads the images of every saved post. A failed image is counted, not fatal: exports fall
-    /// back to the remote URL for it.
-    async fn download_images<S: WeiboSource>(
-        &self,
-        context: &RunContext<'_, S>,
-        posts: &mut [WeiboPost],
-        image_failed: &mut usize,
-    ) -> Result<(), AppError> {
-        let request = context.request;
-        let state = context.state;
-        let sink = context.sink;
+    Ok(())
+}
 
-        sink.emit(ProgressPhase::DownloadingImages, 0, 0, "正在下载图片...");
+/// Downloads the images of every saved post. A failed image is counted, not fatal: exports fall
+/// back to the remote URL for it.
+async fn download_images<S: WeiboSource>(
+    context: &RunContext<'_, S>,
+    posts: &mut [WeiboPost],
+    image_failed: &mut usize,
+) -> Result<(), AppError> {
+    let request = context.request;
+    let state = context.state;
+    let sink = context.sink;
 
-        let image_dir = PathBuf::from(&request.output_dir).join("images");
-        tokio::fs::create_dir_all(&image_dir).await?;
+    sink.emit(ProgressPhase::DownloadingImages, 0, 0, "正在下载图片...");
 
-        let total_images: usize = posts.iter().map(|post| post.images.len()).sum();
-        if total_images == 0 {
-            sink.emit(ProgressPhase::DownloadingImages, 0, 0, "没有图片需要下载");
-            return Ok(());
-        }
+    let image_dir = PathBuf::from(&request.output_dir).join("images");
+    tokio::fs::create_dir_all(&image_dir).await?;
 
-        // Collect every unique (url, filename) job across posts.
-        let mut download_jobs: Vec<(String, String)> = Vec::with_capacity(total_images);
-        let mut seen_urls: HashSet<String> = HashSet::with_capacity(total_images);
-        for post in posts.iter() {
-            let filenames = dedupe_filenames(
-                &post
-                    .images
-                    .iter()
-                    .map(|image| {
-                        post_filename(
-                            &post.created_at,
-                            &post.mblogid,
-                            &image_extension(&image.original_url),
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-            );
-
-            for (image, filename) in post.images.iter().zip(filenames) {
-                if seen_urls.insert(image.original_url.clone()) {
-                    download_jobs.push((image.original_url.clone(), filename));
-                }
-            }
-        }
-
-        let total_unique = download_jobs.len();
-        let client = state.get_client();
-        let mut completed = 0;
-
-        let stored_paths: HashMap<String, String> = ImageStoreService::new()
-            .download_images_concurrent(&client, download_jobs, &image_dir, state, |ok| {
-                completed += 1;
-                if !ok {
-                    *image_failed += 1;
-                }
-                // Throttle UI progress events slightly for large galleries.
-                if completed == total_unique || completed % 2 == 0 || total_unique <= 20 {
-                    let succeeded = completed - *image_failed;
-                    sink.emit(
-                        ProgressPhase::DownloadingImages,
-                        completed,
-                        total_unique,
-                        &format!("已下载 {succeeded}/{total_unique} 张图片..."),
-                    );
-                }
-            })
-            .await?
-            .into_iter()
-            .collect();
-
-        for post in posts.iter_mut() {
-            for image in post.images.iter_mut() {
-                image.local_path = stored_paths
-                    .get(&image.original_url)
-                    .map(|filename| format!("images/{filename}"));
-            }
-        }
-
-        Ok(())
+    let total_images: usize = posts.iter().map(|post| post.images.len()).sum();
+    if total_images == 0 {
+        sink.emit(ProgressPhase::DownloadingImages, 0, 0, "没有图片需要下载");
+        return Ok(());
     }
+
+    // Collect every unique (url, filename) job across posts.
+    let mut download_jobs: Vec<(String, String)> = Vec::with_capacity(total_images);
+    let mut seen_urls: HashSet<String> = HashSet::with_capacity(total_images);
+    for post in posts.iter() {
+        let filenames = dedupe_filenames(
+            &post
+                .images
+                .iter()
+                .map(|image| {
+                    post_filename(
+                        &post.created_at,
+                        &post.mblogid,
+                        &image_extension(&image.original_url),
+                    )
+                })
+                .collect::<Vec<_>>(),
+        );
+
+        for (image, filename) in post.images.iter().zip(filenames) {
+            if seen_urls.insert(image.original_url.clone()) {
+                download_jobs.push((image.original_url.clone(), filename));
+            }
+        }
+    }
+
+    let total_unique = download_jobs.len();
+    let client = state.get_client();
+    let mut completed = 0;
+
+    let stored_paths: HashMap<String, String> =
+        download_images_concurrent(&client, download_jobs, &image_dir, state, |ok| {
+            completed += 1;
+            if !ok {
+                *image_failed += 1;
+            }
+            // Throttle UI progress events slightly for large galleries.
+            if completed == total_unique || completed % 2 == 0 || total_unique <= 20 {
+                let succeeded = completed - *image_failed;
+                sink.emit(
+                    ProgressPhase::DownloadingImages,
+                    completed,
+                    total_unique,
+                    &format!("已下载 {succeeded}/{total_unique} 张图片..."),
+                );
+            }
+        })
+        .await?
+        .into_iter()
+        .collect();
+
+    for post in posts.iter_mut() {
+        for image in post.images.iter_mut() {
+            image.local_path = stored_paths
+                .get(&image.original_url)
+                .map(|filename| format!("images/{filename}"));
+        }
+    }
+
+    Ok(())
 }
 
 /// What the walk should do after one page.
@@ -1178,12 +1154,7 @@ mod tests {
             }
         }
 
-        async fn fetch_favorites_page(
-            &self,
-            page: i64,
-            _starttime: Option<i64>,
-            _endtime: Option<i64>,
-        ) -> Result<(Vec<RawPost>, i64), AppError> {
+        async fn fetch_favorites_page(&self, page: i64) -> Result<(Vec<RawPost>, i64), AppError> {
             // Like the real client: Weibo reports no total for favorites.
             let (posts, _) = self.fetch_posts_page(UID, page).await?;
             Ok((posts, -1))
@@ -1324,9 +1295,7 @@ mod tests {
     ) -> (Result<DownloadOutcome, AppError>, Vec<ProgressEvent>) {
         state.clear_cancel();
         let sink = VecSink::default();
-        let result = DownloadService
-            .run_with(request, state, source, &sink)
-            .await;
+        let result = run_with(request, state, source, &sink).await;
         let events = sink.0.lock().unwrap().clone();
         (result, events)
     }

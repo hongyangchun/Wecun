@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { check } from "@tauri-apps/plugin-updater";
@@ -84,6 +85,12 @@ export async function openOutputDir(dir: string): Promise<void> {
   await revealItemInDir(dir);
 }
 
+/** Asks for a folder; `null` when the dialog is dismissed. */
+export async function pickDirectory(): Promise<string | null> {
+  const selected = await open({ directory: true, multiple: false, title: "选择保存目录" });
+  return typeof selected === "string" ? selected : null;
+}
+
 /** Returns the saved session (cookie + cached user profile) if exists. */
 export async function getSavedSession(): Promise<SavedSession | null> {
   return await invoke<SavedSession | null>("get_saved_session");
@@ -100,11 +107,11 @@ export async function lookupUserInfo(uid: string): Promise<UserProfile> {
 }
 
 export async function clearSavedCookie(): Promise<void> {
-  await invoke("clear_saved_cookie_cmd");
+  await invoke("clear_saved_cookie");
 }
 
 export async function setCookie(cookie: string): Promise<void> {
-  await invoke("set_cookie_cmd", { cookie });
+  await invoke("set_cookie", { cookie });
 }
 
 export async function checkForAppUpdate(): Promise<AppUpdate | null> {

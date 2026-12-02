@@ -130,7 +130,7 @@ fn posts_per_day(total_posts: usize, parsed_dates: &[DateTime<FixedOffset>]) -> 
 }
 
 fn parse_post_datetime(created_at: &str) -> Option<DateTime<FixedOffset>> {
-    crate::services::downloader::parse_weibo_datetime(created_at)
+    crate::services::post::parse_weibo_datetime(created_at)
 }
 
 /// The three-hour window with the most posts, found over the whole day so that a window may run
