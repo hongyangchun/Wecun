@@ -37,8 +37,12 @@ log = "0.4"
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 
+# Size over speed: the app spends its time waiting on Weibo. This is the only place the release
+# profile is set; a `[profile]` table in .cargo/config.toml would silently override it, and only
+# when cargo runs from inside src-tauri/.
 [profile.release]
-lto = true
+opt-level = "z"
+lto = "thin"
 codegen-units = 1
 strip = true
-opt-level = "s"
+panic = "abort"

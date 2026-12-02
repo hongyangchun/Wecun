@@ -21,12 +21,9 @@ jobs:
         with:
           node-version: 20
           cache: npm
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: landing/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            landing/package-lock.json
 
       # Every push to main publishes a release. Refuse to reuse a version before ten minutes are spent on builds.
       - name: Refuse to overwrite an existing release
@@ -36,7 +33,7 @@ jobs:
         run: |
           version="$(node -p "require('./package.json').version")"
           if gh release view "v${version}" --json tagName >/dev/null 2>&1; then
-            echo "::error::Release v${version} already exists. Raise the version in package.json, package-lock.json, src-tauri/tauri.conf.json and src-tauri/Cargo.toml before pushing to main."
+            echo "::error::Release v${version} already exists. Raise the version in package.json, package-lock.json, src-tauri/Cargo.toml and src-tauri/Cargo.lock before pushing to main (npm version, then edit Cargo.toml)."
             exit 1
           fi
           echo "v${version} is free to publish."
@@ -50,6 +47,9 @@ jobs:
 
       - run: npm test -- --run
 
+      # Module boundaries and the TS↔Rust command/event contract, as code. See docs/architecture/README.md.
+      - run: npm run check:arch
+
       - name: Build the landing page
         working-directory: landing
         run: |
@@ -61,11 +61,20 @@ jobs:
           workspaces: src-tauri
 
       - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          components: clippy, rustfmt
 
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libsoup-3.0-dev libssl-dev
 
-      - run: cd src-tauri && cargo test
+      - run: cargo fmt --check
+        working-directory: src-tauri
+
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+
+      - run: cargo test
+        working-directory: src-tauri
 
   build:
     needs: test
@@ -174,7 +183,7 @@ jobs:
 
   create-release:
     name: Publish release
-    needs: [test, release-check]
+    needs: release-check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

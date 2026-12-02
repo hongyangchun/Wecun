@@ -71,7 +71,7 @@ npm run tauri build
 ## 发布流程
 
 - 推送到 `main` 会自动构建三端并发布 Release，版本号取自 `package.json`。
-- 每次发布前先升版本号：`package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 四处必须一致，`npm run check:versions` 可以检查，CI 也会检查。
+- 版本号的来源是 `package.json`（npm）和 `src-tauri/Cargo.toml`（Cargo / Tauri，`tauri.conf.json` 不单独写版本）；`package-lock.json` 与 `Cargo.lock` 由工具维护。每次发布前先升版本号（`npm version <x.y.z>` 后改 `Cargo.toml`），`npm run check:versions` 会检查五处是否一致，CI 也会检查。
 - 版本号对应的 Release 已存在时，CI 直接失败，不会覆盖已发布的文件。
 - 建议先提 Pull Request：CI 会在 PR 上完整演练一次发布（`Assemble release (rehearsal)`），缺文件或文件重名都会失败。
 
