@@ -8,7 +8,7 @@
 - ⭐ 下载登录账号的收藏微博
 - 🖼️ 可选是否包含图片
 - 📅 可选全部微博或指定时间段内的微博
-- 📄 导出为多种格式：HTML、Markdown（单文件）、Markdown（Obsidian兼容）、Markdown（分文件）
+- 📄 导出为多种格式：HTML、Markdown（单文件）、Markdown（分文件 / Obsidian 兼容）
 - 🔄 增量更新：保存目录里已有同一博主的备份时，只补上新发的微博
 - 📊 画像分析：本地统计图表；可选的 AI 深度画像，需要在应用里填写 DeepSeek API Key
 - 🪟 支持 Windows、macOS（Apple Silicon & Intel）和 Linux
@@ -39,8 +39,8 @@
 
 ### 前置条件
 
-- Node.js 18+
-- Rust 1.70+
+- Node.js 20+（建议 20.19+ 或 22.12+）
+- Rust 1.88+
 - macOS: Xcode Command Line Tools
 - Windows: Visual Studio Build Tools
 - Linux: `libwebkit2gtk-4.1-dev`、`libgtk-3-dev`、`libappindicator3-dev`、`librsvg2-dev`、`patchelf`
@@ -64,51 +64,55 @@ npm run tauri build
 
 | 格式 | 说明 |
 |------|------|
-| Markdown（单文件） | 所有微博合并在一个 `.md` 文件中 |
-| Markdown（每条微博一个文件） | 每条微博一个 `.md` 文件，存放在 `posts/` 子目录中 |
+| Markdown（单文件） | 所有微博合并在一个 `.md` 文件中（`{作者}_{类型}_{日期}.md`） |
+| Markdown（分文件 / Obsidian 兼容） | 每条微博一个 `.md` 文件，带 YAML front matter，存放在 `obsidian/` 子目录并生成 `obsidian/index.md` |
 | HTML（单文件） | 所有微博合并在一个 `.html` 文件中，可直接在浏览器中查看 |
 
 ## 发布流程
 
 - 推送到 `main` 会自动构建三端并发布 Release，版本号取自 `package.json`。
-- 版本号的来源是 `package.json`（npm）和 `src-tauri/Cargo.toml`（Cargo / Tauri，`tauri.conf.json` 不单独写版本）；`package-lock.json` 与 `Cargo.lock` 由工具维护。每次发布前先升版本号（`npm version <x.y.z>` 后改 `Cargo.toml`），`npm run check:versions` 会检查五处是否一致，CI 也会检查。
+- 版本号的来源是 `package.json`（npm）和 `src-tauri/Cargo.toml`（Cargo / Tauri，`tauri.conf.json` 不单独写版本）；`package-lock.json` 与 `Cargo.lock` 由工具维护。每次发布前先升版本号（`npm version <x.y.z>` 后改 `Cargo.toml` 并更新 `Cargo.lock`），`npm run check:versions` 会检查四处是否一致，CI 也会检查。
 - 版本号对应的 Release 已存在时，CI 直接失败，不会覆盖已发布的文件。
 - 建议先提 Pull Request：CI 会在 PR 上完整演练一次发布（`Assemble release (rehearsal)`），缺文件或文件重名都会失败。
 
-## 测试与冒烟检查
+## 测试与架构检查
 
-### Rust 测试
+### 前端与架构守卫
+
+```bash
+npm run check          # 版本号一致性 + 架构边界与 IPC 契约检查（R1–R5, R7–R15）
+npm run build          # TypeScript 类型检查 + 前端构建
+npm test -- --run      # Vitest 单元测试与组件测试
+```
+
+### Rust 测试与代码规范
 
 ```bash
 cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-测试覆盖：
-- 微博 AJAX 接口响应 fixture 解析
-- 微博数据标准化逻辑
-- 长微博归一化逻辑
-- Markdown 单文件导出
-- Markdown 按微博拆分导出
-- HTML 单文件导出
+架构地图、依赖方向与业务不变量见 [docs/architecture/README.md](./docs/architecture/README.md)。
 
 ### Smoke Checklist
 
 - [ ] 应用可以正常启动
-- [ ] 已登录状态下重新打开应用可显示"下一步"和"退出登录"
+- [ ] 已登录状态下重新打开应用可自动恢复登录态，进入工作台并显示账号与「退出账号」
 - [ ] 应用内登录状态可以成功保存并用于请求
 - [ ] 输入有效微博主页地址后可以拉取用户信息
-- [ ] "仅原创/全部微博"筛选符合预期
+- [ ] 「仅原创 / 全部微博」筛选符合预期
 - [ ] 指定时间范围下载结果正确
 - [ ] 长微博可以导出完整正文
 - [ ] Markdown 单文件导出成功
-- [ ] Markdown 每条微博单独导出成功
-- [ ] Markdown 每条微博导出包含 `posts/index.md`
+- [ ] Markdown 分文件（Obsidian）导出成功，包含 `obsidian/index.md`
 - [ ] HTML 导出成功且可在浏览器中正常显示
 - [ ] 下载缓存正确写入，重复导出无需重新下载
+- [ ] 已有备份目录可被识别，支持增量更新与直接导出
 - [ ] 勾选图片下载时 `images/` 目录生成成功
-- [ ] "打开下载目录"按钮可用
-- [ ] 取消下载后任务能及时停止
+- [ ] 「打开目录」按钮可用
+- [ ] 取消下载后任务能及时停止，并支持从断点继续
 - [ ] 无效或过期登录状态会提示重新登录
 
 ## 技术栈
@@ -122,9 +126,8 @@ cargo test
 
 本应用使用微博网页版 AJAX 接口，通过应用内登录后的会话进行身份验证。主要接口包括：
 - `/ajax/profile/info` — 获取用户信息
-- `/ajax/profile/mbloghistory` — 获取微博年月分布
-- `/ajax/statuses/searchProfile` — 获取微博列表（分页）
-- `/ajax/favorites/all` — 获取收藏微博列表（分页）
+- `/ajax/statuses/searchProfile` — 获取博主微博列表（分页）
+- `/ajax/favorites/all_fav` — 获取收藏微博列表（分页）
 - `/ajax/statuses/longtext` — 获取长微博全文
 
 ## 注意事项

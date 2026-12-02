@@ -5,3 +5,6 @@
 
 | 编号 | 标题 | 状态 |
 |---|---|---|
+| [0001](./0001-single-ipc-and-storage-boundaries.md) | 前端与运行时/存储的单一边界（IPC 与 localStorage） | 已实施 |
+| [0002](./0002-page-at-a-time-pipeline-and-source-abstraction.md) | 逐页处理管线与 WeiboSource / ProgressSink 抽象 | 已实施 |
+| [0003](./0003-single-source-for-version-and-release-profile.md) | 版本号与 Release Profile 的单一权威来源 | 已实施 |

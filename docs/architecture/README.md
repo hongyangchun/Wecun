@@ -39,9 +39,9 @@ main.rs ── 调 wecun_lib::run()
 commands/            IPC 层：参数校验、错误转字符串、发事件。不含业务逻辑。
   download.rs          start_download / cancel_download
   export.rs            export_posts / inspect_backup
-  profile.rs           analyze_profile / export_profile / get_ai_key_status / set_ai_key / clear_ai_key
-  session.rs           open_login_window / *_saved_cookie / *_cookie / get_saved_session /
-                       get_current_user_info / lookup_user_info
+  profile.rs           analyze_profile / export_profile / set_ai_key / clear_ai_key
+  session.rs           open_login_window / get_saved_session / get_current_user_info /
+                       lookup_user_info / set_cookie / clear_saved_cookie
   app.rs               get_log_dir
 
 services/            业务逻辑。
@@ -77,15 +77,18 @@ events.rs            事件名常量。
 | R3 | 纯模块（post、html、file_naming、export/*、profile/local_analyzer、profile/models、source、models/*）不得出现 `tauri::` |
 | R4 | `#[tauri::command]` 只能出现在 `commands/` |
 | R5 | `emit("…")` 不得使用字符串字面量，必须用 `events::` 常量 |
-| R6 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 零告警 |
+| R6 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` 零告警（CI 强制） |
+| R12 | 微博接口路径只允许出现在 `services/weibo/`（不含 `services/post.rs` 的帖子外链构造） |
+| R13 | `src-tauri/tauri.conf.json` 不得写 `version`，版本号由 `Cargo.toml` 唯一提供 |
+| R14 | `src-tauri/.cargo/` 不得包含 `[profile.*]` 表，避免静默覆盖 `Cargo.toml` |
 
 ## 4. 前端模块（`src`）
 
 ```
 App.tsx                 组合根：挂 Provider、装配组件、键盘快捷键
 state/wizard-reducer.ts 纯 reducer：全部 UI 状态转移（可单测，不碰 bridge）
-state/wizard-context.ts Provider：订阅后端事件、启动时恢复会话、持久化表单设置
-hooks/                  有副作用的可复用逻辑（useAppUpdater）
+state/wizard-context.tsx Provider：订阅后端事件、启动时恢复会话与偏好、持久化表单设置
+hooks/                  有副作用的可复用逻辑（useAppUpdater、useProfileAnalysis、usePrefersReducedMotion）
 components/             展示组件；需要全局状态时直接 useWizard()，不经 App 转发 props
   ui/                   设计系统原语（BarChart、LogPanel、ProgressRing、SegmentedControl），无桶文件
 lib/tauri-bridge.ts     唯一的 Tauri 边界：invoke 封装、事件监听、目录选择、更新器
@@ -107,6 +110,7 @@ App.css                 设计系统（@theme 令牌 + 组件类）。不再使�
 | R9 | `state/wizard-reducer.ts` 不得 import bridge 或 React |
 | R10 | `invoke("<cmd>")` 的命令集合必须与 `lib.rs` 的 `generate_handler!` 完全一致；参数名（camelCase↔snake_case）必须一致 |
 | R11 | 前端 `listen("<event>")` 的事件集合必须与 `events.rs` 常量一致 |
+| R15 | 只有 `lib/local-storage.ts` 可以直接访问 `localStorage` |
 
 ## 5. 状态所有权地图
 
@@ -144,7 +148,7 @@ App.css                 设计系统（@theme 令牌 + 组件类）。不再使�
 ```bash
 npm ci && npm run build            # tsc + vite build
 npm test -- --run                  # vitest
-npm run check:arch                 # 架构与契约检查（R1–R11）
+npm run check:arch                 # 架构与契约检查（R1–R5、R7–R15，共 14 条）
 npm run check:versions             # 版本号一致（package.json / package-lock / Cargo.toml / Cargo.lock）
 cd src-tauri && cargo test         # Rust 单元 + 集成测试（live_export_smoke 默认 ignore）
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings
