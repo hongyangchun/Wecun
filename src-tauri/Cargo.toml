@@ -1,6 +1,6 @@
 [package]
 name = "wecun"
-version = "1.0.7"
+version = "1.0.8"
 description = "Wecun - 微博备份工具"
 authors = ["hongyangchun"]
 edition = "2021"
