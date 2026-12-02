@@ -9,7 +9,9 @@
     "test": "vitest",
     "preview": "vite preview",
     "check:versions": "node scripts/release.mjs check-versions",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "check:arch": "node scripts/check-architecture.mjs",
+    "check": "npm run check:versions && npm run check:arch"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

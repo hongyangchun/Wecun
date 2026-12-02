@@ -44,15 +44,21 @@ const PLATFORMS = {
   "linux-x86_64-deb": ["linux-deb", "linux-deb-sig"],
 };
 
-/** Every place the app version is written. If they disagree, builds and releases disagree. */
+/**
+ * Every place the app version is written. If they disagree, builds and releases disagree.
+ *
+ * `package.json` is the source for npm and `src-tauri/Cargo.toml` for Cargo and Tauri (which reads
+ * the version from Cargo.toml when tauri.conf.json does not set one). The two lock files are
+ * maintained by the tools but must say the same thing.
+ */
 export function findVersionMismatches(files) {
   const expected = files.packageJson.version;
   const versions = {
     "package.json": expected,
     "package-lock.json": files.packageLock.version,
     'package-lock.json "packages"': files.packageLock.packages?.[""]?.version,
-    "src-tauri/tauri.conf.json": files.tauriConf.version,
     "src-tauri/Cargo.toml": /^version\s*=\s*"([^"]+)"/m.exec(files.cargoToml)?.[1],
+    "src-tauri/Cargo.lock": /\[\[package\]\]\nname = "wecun"\nversion = "([^"]+)"/.exec(files.cargoLock)?.[1],
   };
   return Object.entries(versions)
     .filter(([, version]) => version !== expected)
@@ -69,8 +75,8 @@ function checkVersions() {
   const files = {
     packageJson: JSON.parse(read("package.json")),
     packageLock: JSON.parse(read("package-lock.json")),
-    tauriConf: JSON.parse(read("src-tauri/tauri.conf.json")),
     cargoToml: read("src-tauri/Cargo.toml"),
+    cargoLock: read("src-tauri/Cargo.lock"),
   };
   const mismatches = findVersionMismatches(files);
   if (mismatches.length > 0) {
