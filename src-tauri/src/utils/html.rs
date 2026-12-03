@@ -71,13 +71,12 @@ pub fn html_to_markdown_rich(html: &str) -> String {
     let preprocessed = html
         .replace("<br />", "<br>")
         .replace("<br/>", "<br>")
-        .replace("<br><br>", "</p><p>")
         .replace("<br><br>", "</p><p>");
 
     let mut pos = 0;
     let mut state = RenderState::default();
     let rendered = render_nodes(&preprocessed, &mut pos, None, &mut state);
-    normalize_markdown(&decode_html_entities(&rendered))
+    normalize_markdown(&rendered)
 }
 
 fn render_nodes(
@@ -174,16 +173,17 @@ fn render_nodes(
                         .map(decode_html_entities)
                         .unwrap_or_default();
                     if !src.is_empty() {
-                        // Check if this is a small emoji image
-                        let is_emoji = is_emoji_image(&src);
-                        if is_emoji {
-                            // For emoji images, just skip them in Markdown
-                            // The emoji should already be in the text content
+                        let alt = tag
+                            .attr("alt")
+                            .map(decode_html_entities)
+                            .unwrap_or_default();
+                        if is_emoji_image(&src) {
+                            // Keep Weibo's inline emoji label such as "[允悲]" when present.
+                            let trimmed = alt.trim();
+                            if !trimmed.is_empty() {
+                                output.push_str(trimmed);
+                            }
                         } else {
-                            let alt = tag
-                                .attr("alt")
-                                .map(decode_html_entities)
-                                .unwrap_or_default();
                             output.push_str(&format!("![{alt}]({src})"));
                         }
                     }
@@ -253,7 +253,7 @@ fn render_nodes(
             .find('<')
             .map(|idx| *pos + idx)
             .unwrap_or(html.len());
-        output.push_str(&html[*pos..next_tag]);
+        output.push_str(&decode_html_entities(&html[*pos..next_tag]));
         *pos = next_tag;
     }
 
@@ -490,14 +490,60 @@ fn blockquote_level(output: &str) -> usize {
 }
 
 fn decode_html_entities(value: &str) -> String {
-    value
-        .replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#10;", "\n")
-        .replace("&#13;", "\n")
+    if !value.contains('&') {
+        return value.to_string();
+    }
+
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        if let Some((ch, consumed)) = parse_html_entity(rest) {
+            out.push(ch);
+            rest = &rest[consumed..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn parse_html_entity(text: &str) -> Option<(char, usize)> {
+    const NAMED: [(&str, char); 8] = [
+        ("&nbsp;", ' '),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&amp;", '&'),
+        ("&quot;", '"'),
+        ("&apos;", '\''),
+        ("&mdash;", '—'),
+        ("&hellip;", '…'),
+    ];
+    for (entity, ch) in NAMED {
+        if text.starts_with(entity) {
+            return Some((ch, entity.len()));
+        }
+    }
+
+    let after_hash = text.strip_prefix("&#")?;
+    let semi = after_hash.find(';').filter(|&idx| idx > 0 && idx <= 10)?;
+    let digits = &after_hash[..semi];
+    let code = if let Some(hex) = digits.strip_prefix(['x', 'X']) {
+        (!hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| u32::from_str_radix(hex, 16).ok())
+            .flatten()?
+    } else {
+        digits
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| digits.parse::<u32>().ok())
+            .flatten()?
+    };
+    let ch = char::from_u32(code).filter(|&ch| ch != '\0')?;
+    Some((ch, 2 + semi + 1))
 }
 
 fn normalize_markdown(value: &str) -> String {
@@ -510,7 +556,7 @@ fn normalize_markdown(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::html_to_markdown_rich;
+    use super::{decode_html_entities, html_to_markdown_rich, strip_html_tags};
 
     #[test]
     fn rich_converter_preserves_supported_html_formatting() {
@@ -519,6 +565,50 @@ mod tests {
         assert_eq!(
             html_to_markdown_rich(html),
             "**加粗** *斜体* [链接](https://weibo.com/example)\n下一行\n\n> 引用内容\n\n1. 第一项\n2. 第二项\n\n![配图](https://example.com/a.jpg)"
+        );
+    }
+
+    #[test]
+    fn keeps_emoji_alt_text_and_skips_empty_emoji_images() {
+        let html = r#"今天开心<img src="https://face.t.sinajs.cn/t4/appstyle/expression/ext/normal/e3/2018new_weixiao_org.png" alt="[微笑]"><img src="https://h5.sinaimg.cn/upload/2015/09/25/3/timeline_card_small_web_default.png" alt="">"#;
+
+        assert_eq!(html_to_markdown_rich(html), "今天开心[微笑]");
+    }
+
+    #[test]
+    fn keeps_non_emoji_images_with_alt_and_src() {
+        let html = r#"<p><img src="https://wx1.sinaimg.cn/large/pic1.jpg" alt="风景"></p>"#;
+        assert_eq!(
+            html_to_markdown_rich(html),
+            "![风景](https://wx1.sinaimg.cn/large/pic1.jpg)"
+        );
+    }
+
+    #[test]
+    fn decodes_named_and_numeric_entities_without_double_decoding() {
+        assert_eq!(
+            decode_html_entities("It&#39;s &apos;fine&apos; &#x1F600; &#20013; &mdash;&hellip;"),
+            "It's 'fine' 😀 中 —…"
+        );
+        assert_eq!(
+            decode_html_entities("&amp;lt;tag&amp;gt; &amp;#39; &#99999999; &#;"),
+            "&lt;tag&gt; &#39; &#99999999; &#;"
+        );
+        assert_eq!(
+            html_to_markdown_rich(r#"<img src="https://example.com/a.jpg" alt="&amp;lt;">"#),
+            "![&lt;](https://example.com/a.jpg)"
+        );
+    }
+
+    #[test]
+    fn splits_double_br_into_paragraphs_and_strips_unclosed_tags_safely() {
+        assert_eq!(
+            html_to_markdown_rich("第一段<br><br>第二段<br />换行"),
+            "第一段\n\n第二段\n换行"
+        );
+        assert_eq!(
+            strip_html_tags("<p>前文 &amp;lt;后文&gt;</p><unclosed"),
+            "前文 &lt;后文>"
         );
     }
 }

@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::models::WeiboPost;
+use crate::services::post::parse_weibo_datetime;
 use crate::utils::html::strip_html_tags;
 
 use super::models::*;
@@ -15,6 +16,7 @@ const API_URL: &str = "https://api.deepseek.com/chat/completions";
 const MODEL: &str = "deepseek-chat";
 const MAX_SAMPLE_POSTS: usize = 200;
 const MAX_CONTENT_CHARS: usize = 40_000;
+const MAX_RETRIES: u32 = 2;
 const SYSTEM_PROMPT: &str = r#"你是一名擅长做社交媒体人物画像的分析师，擅长发现有趣、细腻、让人会心一笑的洞察。你会根据微博样本输出一个严格合法的 JSON 对象，字段必须完整且与下面结构完全一致，字段名必须使用 camelCase，不要输出 Markdown、解释或代码块。
 
 返回 JSON 结构：
@@ -120,17 +122,37 @@ const SYSTEM_PROMPT: &str = r#"你是一名擅长做社交媒体人物画像的�
 pub struct DeepSeekClient {
     client: Client,
     api_key: String,
+    api_url: String,
+    retry_base_delay: Duration,
 }
 
 impl DeepSeekClient {
     /// `api_key` is the user's DeepSeek key. Without one there is no AI analysis.
     pub fn new(api_key: String) -> Self {
+        Self::build(api_key, API_URL.to_string(), Duration::from_secs(2))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_endpoint(
+        api_key: String,
+        api_url: String,
+        retry_base_delay: Duration,
+    ) -> Self {
+        Self::build(api_key, api_url, retry_base_delay)
+    }
+
+    fn build(api_key: String, api_url: String, retry_base_delay: Duration) -> Self {
         let client = Client::builder()
             .timeout(Duration::from_secs(90))
             .build()
             .unwrap_or_else(|_| Client::new());
 
-        Self { client, api_key }
+        Self {
+            client,
+            api_key,
+            api_url,
+            retry_base_delay,
+        }
     }
 
     pub async fn analyze(&self, posts: &[WeiboPost]) -> Result<DeepProfile, String> {
@@ -160,17 +182,20 @@ impl DeepSeekClient {
 
     fn build_content(&self, posts: &[&WeiboPost]) -> String {
         let mut content = String::from("微博内容样本：\n---\n");
+        let mut char_count = content.chars().count();
 
         for (index, post) in posts.iter().enumerate() {
             let plain_text = strip_html_tags(&post.text).replace('\n', " ");
             let date_label = format_post_date(&post.created_at);
             let entry = format!("[{}] {}: {}\n", index + 1, date_label, plain_text);
+            let entry_chars = entry.chars().count();
 
-            if content.chars().count() + entry.chars().count() > MAX_CONTENT_CHARS {
+            if char_count + entry_chars > MAX_CONTENT_CHARS {
                 break;
             }
 
             content.push_str(&entry);
+            char_count += entry_chars;
         }
 
         content.push_str("---\n请基于这些样本完成博主画像分析。\n");
@@ -196,42 +221,68 @@ impl DeepSeekClient {
             },
         };
 
-        let response = self
-            .client
-            .post(API_URL)
-            .bearer_auth(&self.api_key)
-            .json(&request)
-            .send()
-            .await
-            .map_err(|error| format!("调用 AI 接口失败: {error}"))?;
+        let mut attempt = 0u32;
+        loop {
+            match self
+                .client
+                .post(&self.api_url)
+                .bearer_auth(&self.api_key)
+                .json(&request)
+                .send()
+                .await
+            {
+                Ok(response) => {
+                    let status = response.status();
+                    let body = response
+                        .text()
+                        .await
+                        .map_err(|error| format!("读取 AI 响应失败: {error}"))?;
 
-        let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|error| format!("读取 AI 响应失败: {error}"))?;
+                    if status.is_success() {
+                        let parsed: ChatCompletionResponse = serde_json::from_str(&body)
+                            .map_err(|error| format!("解析 AI 响应失败: {error}"))?;
 
-        if !status.is_success() {
-            return Err(format!("AI 接口返回错误 ({status}): {body}"));
+                        return parsed
+                            .choices
+                            .into_iter()
+                            .next()
+                            .map(|choice| choice.message.content)
+                            .filter(|content| !content.trim().is_empty())
+                            .ok_or_else(|| "AI 响应中没有可用内容".to_string());
+                    }
+
+                    if should_retry_status(status) && attempt < MAX_RETRIES {
+                        attempt += 1;
+                        tokio::time::sleep(retry_delay(self.retry_base_delay, attempt)).await;
+                        continue;
+                    }
+                    return Err(format!("AI 接口返回错误 ({status}): {body}"));
+                }
+                Err(error) => {
+                    if attempt < MAX_RETRIES {
+                        attempt += 1;
+                        tokio::time::sleep(retry_delay(self.retry_base_delay, attempt)).await;
+                        continue;
+                    }
+                    return Err(format!("调用 AI 接口失败: {error}"));
+                }
+            }
         }
-
-        let parsed: ChatCompletionResponse =
-            serde_json::from_str(&body).map_err(|error| format!("解析 AI 响应失败: {error}"))?;
-
-        parsed
-            .choices
-            .into_iter()
-            .next()
-            .map(|choice| choice.message.content)
-            .filter(|content| !content.trim().is_empty())
-            .ok_or_else(|| "AI 响应中没有可用内容".to_string())
     }
 }
 
+fn should_retry_status(status: StatusCode) -> bool {
+    status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+}
+
+fn retry_delay(base: Duration, attempt: u32) -> Duration {
+    base.saturating_mul(2u32.saturating_pow(attempt.saturating_sub(1)))
+}
+
 fn format_post_date(created_at: &str) -> String {
-    chrono::DateTime::parse_from_str(created_at, "%a %b %e %H:%M:%S %z %Y")
+    parse_weibo_datetime(created_at)
         .map(|date_time| date_time.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|_| created_at.to_string())
+        .unwrap_or_else(|| created_at.to_string())
 }
 
 fn normalize_json_response(content: &str) -> String {
@@ -279,4 +330,191 @@ struct ChatCompletionResponse {
 #[derive(Debug, Deserialize)]
 struct ChatChoice {
     message: ChatMessage,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+
+    fn sample_post(id: &str, created_at: &str, text: &str) -> WeiboPost {
+        WeiboPost {
+            mblogid: id.to_string(),
+            created_at: created_at.to_string(),
+            text: text.to_string(),
+            images: Vec::new(),
+            is_repost: false,
+            repost_user: None,
+            repost_text: None,
+            region: None,
+            source_url: format!("https://weibo.com/1/{id}"),
+            author: "博主".to_string(),
+            tags: Vec::new(),
+        }
+    }
+
+    fn read_http_request(stream: &std::net::TcpStream) {
+        let mut reader = BufReader::new(stream);
+        let mut content_length = 0usize;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some(len_str) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                content_length = len_str.trim().parse().unwrap_or(0);
+            }
+        }
+        if content_length > 0 {
+            let mut body = vec![0u8; content_length];
+            let _ = reader.read_exact(&mut body);
+        }
+    }
+
+    fn spawn_mock_server(
+        responses: Vec<(&'static str, String)>,
+    ) -> (String, Arc<AtomicUsize>, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&hits);
+
+        let handle = std::thread::spawn(move || {
+            for (status_line, body) in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                hits_clone.fetch_add(1, Ordering::SeqCst);
+                read_http_request(&stream);
+                let reply = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        (format!("http://{addr}/chat/completions"), hits, handle)
+    }
+
+    #[test]
+    fn tolerates_missing_and_null_fields_in_deep_profile_json() {
+        let partial = r#"{
+            "personalInfo": { "mbtiType": "INFJ", "possibleCities": null },
+            "personality": null,
+            "keywords": { "topKeywords": ["设计", "写作"], "topicClusters": null },
+            "sentiment": { "happinessIndex": null },
+            "interestingInsights": {
+                "contradictions": null,
+                "growthArc": {
+                    "then": { "period": "早期", "keywords": null, "typicalPost": null },
+                    "now": null,
+                    "narrative": null
+                },
+                "hiddenPatterns": null
+            }
+        }"#;
+
+        let parsed: DeepProfile = serde_json::from_str(partial).expect("partial JSON should parse");
+        assert_eq!(parsed.personal_info.mbti_type, "INFJ");
+        assert!(parsed.personal_info.possible_cities.is_empty());
+        assert_eq!(parsed.keywords.top_keywords, ["设计", "写作"]);
+        assert_eq!(parsed.sentiment.happiness_index, 0.0);
+        let insights = parsed.interesting_insights.unwrap();
+        assert!(insights.contradictions.is_empty());
+        assert_eq!(insights.growth_arc.unwrap().then.period, "早期");
+    }
+
+    #[test]
+    fn normalizes_json_responses_with_fences_or_surrounding_text() {
+        assert_eq!(normalize_json_response(r#"{"a":1}"#), r#"{"a":1}"#);
+        assert_eq!(
+            normalize_json_response("```json\n{\"a\": 1}\n```"),
+            "{\"a\": 1}"
+        );
+        assert_eq!(
+            normalize_json_response("分析如下：{\"a\": {\"b\": 2}} 以上。"),
+            "{\"a\": {\"b\": 2}}"
+        );
+    }
+
+    #[test]
+    fn samples_uniformly_truncates_at_char_limit_and_formats_weibo_dates() {
+        let client = DeepSeekClient::new("sk-test".to_string());
+        let many: Vec<WeiboPost> = (0..250)
+            .map(|i| sample_post(&format!("p{i}"), "2024-03-19 09:53:32", "短内容"))
+            .collect();
+        let sampled = client.sample_posts(&many, MAX_SAMPLE_POSTS);
+        assert_eq!(sampled.len(), MAX_SAMPLE_POSTS);
+        assert_eq!(sampled[0].mblogid, "p0");
+        assert_eq!(sampled[199].mblogid, "p248");
+
+        let p1 = sample_post("1", "Tue Mar 19 09:53:32 +0800 2024", "标准格式");
+        let p2 = sample_post("2", "2024-03-20 12:00:00", "ISO格式");
+        let p3 = sample_post("3", "unparseable", "兜底格式");
+        let built = client.build_content(&[&p1, &p2, &p3]);
+        assert!(built.contains("[1] 2024-03-19: 标准格式"), "{built}");
+        assert!(built.contains("[2] 2024-03-20: ISO格式"));
+        assert!(built.contains("[3] unparseable: 兜底格式"));
+
+        let long_text = "测".repeat(25_000);
+        let big1 = sample_post("b1", "2024-03-20", &long_text);
+        let big2 = sample_post("b2", "2024-03-21", &long_text);
+        let truncated = client.build_content(&[&big1, &big2]);
+        assert!(truncated.contains("[1]"));
+        assert!(!truncated.contains("[2]"));
+    }
+
+    #[tokio::test]
+    async fn retries_transient_server_errors_and_succeeds() {
+        let ok_body = serde_json::json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": r#"{"personalInfo":{"mbtiType":"INTP"}}"#
+                }
+            }]
+        })
+        .to_string();
+
+        let (url, hits, server) = spawn_mock_server(vec![
+            ("503 Service Unavailable", "busy".to_string()),
+            ("200 OK", ok_body),
+        ]);
+
+        let client =
+            DeepSeekClient::with_endpoint("sk-test".to_string(), url, Duration::from_millis(10));
+        let posts = vec![sample_post("p1", "2024-03-19 09:00:00", "测试正文")];
+        let profile = client
+            .analyze(&posts)
+            .await
+            .expect("should recover on retry");
+
+        assert_eq!(profile.personal_info.mbti_type, "INTP");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        let _ = server.join();
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_unauthorized_responses() {
+        let (url, hits, server) = spawn_mock_server(vec![(
+            "401 Unauthorized",
+            r#"{"error":"invalid api key"}"#.to_string(),
+        )]);
+
+        let client =
+            DeepSeekClient::with_endpoint("sk-bad".to_string(), url, Duration::from_millis(10));
+        let posts = vec![sample_post("p1", "2024-03-19 09:00:00", "测试正文")];
+        let err = client.analyze(&posts).await.unwrap_err();
+
+        assert!(err.contains("401"), "{err}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        let _ = server.join();
+    }
 }

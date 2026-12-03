@@ -26,14 +26,16 @@ describe("AiKeySetup", () => {
   });
 
   it("shows why the AI part is missing, and lets the key be replaced or removed", async () => {
+    const onCleared = vi.fn();
     vi.mocked(bridge.clearAiKey).mockResolvedValue(undefined);
-    render(<AiKeySetup configured error="余额不足" onSaved={vi.fn()} />);
+    render(<AiKeySetup configured error="余额不足" onSaved={vi.fn()} onCleared={onCleared} />);
 
     expect(screen.getByRole("alert")).toHaveProperty("textContent", "AI 分析没有成功：余额不足");
     expect(screen.getByRole("button", { name: "更换密钥" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "清除已保存的密钥" }));
     await waitFor(() => expect(bridge.clearAiKey).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onCleared).toHaveBeenCalledTimes(1));
   });
 
   it("reports a key that could not be saved instead of pretending it was", async () => {

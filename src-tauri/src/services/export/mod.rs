@@ -64,5 +64,22 @@ pub fn document_title(context: &ExportContext, author: &str) -> String {
 
 /// Quotes a value for a YAML front matter field.
 fn yaml_escape(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::yaml_escape;
+
+    #[test]
+    fn escapes_backslashes_quotes_and_newlines_for_yaml() {
+        assert_eq!(
+            yaml_escape("a\\b \"quoted\"\r\nnext"),
+            "a\\\\b \\\"quoted\\\"\\r\\nnext"
+        );
+    }
 }

@@ -8,6 +8,8 @@ interface AiKeySetupProps {
   error?: string | null;
   /** A key was just saved; the caller can run the analysis again. */
   onSaved: () => void;
+  /** The stored key was cleared; the caller can drop its cached AI status immediately. */
+  onCleared?: () => void;
 }
 
 const sectionStyle: React.CSSProperties = {
@@ -22,7 +24,7 @@ const sectionStyle: React.CSSProperties = {
  * The AI analysis is opt-in: it sends the blogger's posts to DeepSeek, so the user has to bring a
  * key and is told what it is used for before anything leaves this machine.
  */
-export default function AiKeySetup({ configured, error, onSaved }: AiKeySetupProps) {
+export default function AiKeySetup({ configured, error, onSaved, onCleared }: AiKeySetupProps) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -49,7 +51,9 @@ export default function AiKeySetup({ configured, error, onSaved }: AiKeySetupPro
     setMessage(null);
     try {
       await clearAiKey();
-      setMessage("已清除密钥。重新打开画像分析后，只剩本地统计。");
+      setKey("");
+      onCleared?.();
+      setMessage("已清除密钥。下次分析将只展示本地统计。");
     } catch (cause) {
       setMessage(`清除失败：${describe(cause)}`);
     } finally {

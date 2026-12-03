@@ -58,5 +58,9 @@ export function useProfileAnalysis() {
     setAnalyzedDir("");
   }, []);
 
-  return { result, authorName, isAnalyzing, analyze, exportReport, close };
+  const clearAiState = useCallback(() => {
+    setResult((current) => (current ? { ...current, aiConfigured: false, aiError: null } : current));
+  }, []);
+
+  return { result, authorName, isAnalyzing, analyze, exportReport, close, clearAiState };
 }

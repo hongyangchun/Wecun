@@ -7,7 +7,9 @@ use tokio::fs;
 use crate::error::AppError;
 use crate::services::cache;
 use crate::services::file_naming::sanitize_filename;
-use crate::services::profile::models::ProfileResult;
+use crate::services::profile::models::{
+    GrowthArc, InterestingInsights, KeywordAnalysis, ProfileResult, SocialRoles, TimePeriodState,
+};
 
 use super::yaml_escape;
 use crate::models::ExportContext;
@@ -108,6 +110,10 @@ fn build_profile_analysis_markdown(
         "- 配图微博占比：{:.1}%\n\n",
         profile.content_analysis.posts_with_images_ratio * 100.0
     ));
+
+    if let Some(deep) = deep {
+        append_keywords_section(&mut content, &deep.keywords);
+    }
 
     content.push_str("## 个人画像\n\n");
     content.push_str(&format!(
@@ -213,6 +219,10 @@ fn build_profile_analysis_markdown(
             .unwrap_or("待 AI 分析补充")
     ));
 
+    if let Some(insights) = deep.and_then(|value| value.interesting_insights.as_ref()) {
+        append_insights_section(&mut content, insights);
+    }
+
     content.push_str("## 情绪特征\n\n");
     content.push_str(&format!(
         "- 整体情绪：{}\n",
@@ -242,6 +252,159 @@ fn build_profile_analysis_markdown(
     content.push_str("*本报告由微存 Wecun 生成，基于微博内容的AI推测分析，仅供参考。*\n");
 
     content
+}
+
+fn append_keywords_section(content: &mut String, keywords: &KeywordAnalysis) {
+    let clusters = [
+        ("工作", &keywords.topic_clusters.work),
+        ("生活", &keywords.topic_clusters.life),
+        ("娱乐", &keywords.topic_clusters.entertainment),
+        ("观点", &keywords.topic_clusters.opinion),
+        ("情感", &keywords.topic_clusters.emotion),
+    ];
+    let has_keywords = !keywords.top_keywords.is_empty();
+    let has_clusters = clusters.iter().any(|(_, items)| !items.is_empty());
+    if !has_keywords && !has_clusters {
+        return;
+    }
+
+    content.push_str("## 语义关键词\n\n");
+    if has_keywords {
+        content.push_str(&format!(
+            "- 核心关键词：{}\n",
+            keywords.top_keywords.join("、")
+        ));
+    }
+    for (label, items) in clusters {
+        if !items.is_empty() {
+            content.push_str(&format!("- {label}：{}\n", items.join("、")));
+        }
+    }
+    content.push('\n');
+}
+
+fn append_insights_section(content: &mut String, insights: &InterestingInsights) {
+    let has_contradictions = !insights.contradictions.is_empty();
+    let has_growth = insights
+        .growth_arc
+        .as_ref()
+        .is_some_and(growth_arc_has_content);
+    let has_roles = insights
+        .social_roles
+        .as_ref()
+        .is_some_and(social_roles_has_content);
+    let has_patterns = insights
+        .hidden_patterns
+        .iter()
+        .any(|pattern| !pattern.trim().is_empty());
+
+    if !has_contradictions && !has_growth && !has_roles && !has_patterns {
+        return;
+    }
+
+    content.push_str("## 有趣发现\n\n");
+
+    if has_contradictions {
+        content.push_str("### 矛盾点\n\n");
+        for item in &insights.contradictions {
+            if item.what.trim().is_empty() {
+                continue;
+            }
+            content.push_str(&format!("- {}\n", item.what.trim()));
+            for evidence in &item.evidence {
+                let trimmed = evidence.trim();
+                if !trimmed.is_empty() {
+                    content.push_str(&format!("  - 引用：{trimmed}\n"));
+                }
+            }
+        }
+        content.push('\n');
+    }
+
+    if let Some(arc) = insights
+        .growth_arc
+        .as_ref()
+        .filter(|arc| growth_arc_has_content(arc))
+    {
+        content.push_str("### 成长轨迹\n\n");
+        if !arc.narrative.trim().is_empty() {
+            content.push_str(&format!("- 变化概述：{}\n", arc.narrative.trim()));
+        }
+        append_period_state(content, "早期", &arc.then);
+        append_period_state(content, "现在", &arc.now);
+        content.push('\n');
+    }
+
+    if let Some(roles) = insights
+        .social_roles
+        .as_ref()
+        .filter(|roles| social_roles_has_content(roles))
+    {
+        content.push_str("### 社交角色\n\n");
+        for (label, value) in [
+            ("朋友圈", roles.in_friend_circle.as_str()),
+            ("评论区", roles.in_comments.as_str()),
+            ("出事时", roles.in_crisis.as_str()),
+        ] {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                content.push_str(&format!("- {label}：{trimmed}\n"));
+            }
+        }
+        content.push('\n');
+    }
+
+    if has_patterns {
+        content.push_str("### 隐藏模式\n\n");
+        for pattern in &insights.hidden_patterns {
+            let trimmed = pattern.trim();
+            if !trimmed.is_empty() {
+                content.push_str(&format!("- {trimmed}\n"));
+            }
+        }
+        content.push('\n');
+    }
+}
+
+fn append_period_state(content: &mut String, default_label: &str, state: &TimePeriodState) {
+    if !period_has_content(state) {
+        return;
+    }
+    let period = fallback_text(state.period.trim(), default_label);
+    if state.keywords.is_empty() {
+        content.push_str(&format!("- {period}\n"));
+    } else {
+        content.push_str(&format!("- {period}：{}\n", state.keywords.join("、")));
+    }
+    if let Some(typical) = state
+        .typical_post
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        content.push_str(&format!("  - 代表微博：{typical}\n"));
+    }
+}
+
+fn period_has_content(state: &TimePeriodState) -> bool {
+    !state.period.trim().is_empty()
+        || !state.keywords.is_empty()
+        || state
+            .typical_post
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty())
+}
+
+fn growth_arc_has_content(arc: &GrowthArc) -> bool {
+    !arc.narrative.trim().is_empty()
+        || period_has_content(&arc.then)
+        || period_has_content(&arc.now)
+}
+
+fn social_roles_has_content(roles: &SocialRoles) -> bool {
+    !roles.in_friend_circle.trim().is_empty()
+        || !roles.in_comments.trim().is_empty()
+        || !roles.in_crisis.trim().is_empty()
 }
 
 fn format_ranked_pairs(items: &[(String, usize)], limit: usize, fallback: &str) -> String {
@@ -280,4 +443,120 @@ fn extract_uid_from_source_url(source_url: &str) -> String {
         .find(|segment| segment.chars().all(|ch| ch.is_ascii_digit()))
         .map(|segment| segment.to_string())
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_profile_analysis_markdown;
+    use crate::services::profile::models::*;
+
+    fn sample_local_profile() -> ProfileResult {
+        ProfileResult {
+            author_name: Some("测试博主".to_string()),
+            basic_stats: BasicStats {
+                total_posts: 10,
+                total_original: 8,
+                avg_text_length: 42.0,
+                max_text_length: 120,
+                posts_per_day: 1.5,
+                total_active_days: 6,
+                most_active_date: "2024-03-18".to_string(),
+                active_hours: ActiveHours {
+                    peak_start: 20,
+                    peak_end: 22,
+                },
+                hourly_distribution: vec![0; 24],
+                weekly_distribution: vec![0; 7],
+                monthly_distribution: vec![("2024-03".to_string(), 10)],
+            },
+            content_analysis: ContentAnalysis {
+                top_hashtags: vec![("春天".to_string(), 4)],
+                top_mentions: vec![("朋友".to_string(), 2)],
+                posts_with_images_ratio: 0.5,
+            },
+            influence_metrics: InfluenceMetrics {
+                region_distribution: vec![("北京".to_string(), 6)],
+                original_ratio: 0.8,
+            },
+            deep_profile: None,
+            ai_configured: false,
+            ai_error: None,
+        }
+    }
+
+    #[test]
+    fn exports_keywords_and_interesting_insights_when_deep_profile_is_present() {
+        let mut profile = sample_local_profile();
+        profile.deep_profile = Some(DeepProfile {
+            personal_info: PersonalInfo {
+                mbti_type: "INTJ".to_string(),
+                ..Default::default()
+            },
+            keywords: KeywordAnalysis {
+                top_keywords: vec!["架构".to_string(), "咖啡".to_string()],
+                topic_clusters: TopicClusters {
+                    work: vec!["Rust".to_string(), "重构".to_string()],
+                    life: vec!["手冲".to_string()],
+                    ..Default::default()
+                },
+            },
+            interesting_insights: Some(InterestingInsights {
+                contradictions: vec![Contradiction {
+                    what: "自称早睡却常在凌晨发微博".to_string(),
+                    evidence: vec!["昨晚两点还在写代码".to_string()],
+                }],
+                growth_arc: Some(GrowthArc {
+                    then: TimePeriodState {
+                        period: "三年前".to_string(),
+                        keywords: vec!["吐槽".to_string()],
+                        typical_post: Some("加班到十点".to_string()),
+                    },
+                    now: TimePeriodState {
+                        period: "最近".to_string(),
+                        keywords: vec!["平静".to_string()],
+                        typical_post: None,
+                    },
+                    narrative: "从焦虑追赶变得更笃定".to_string(),
+                }),
+                social_roles: Some(SocialRoles {
+                    in_friend_circle: "冷笑话贡献者".to_string(),
+                    in_comments: "认真回复者".to_string(),
+                    in_crisis: "冷静协调者".to_string(),
+                }),
+                hidden_patterns: vec!["周二晚上常发长思考".to_string()],
+            }),
+            ..Default::default()
+        });
+
+        let md = build_profile_analysis_markdown("测试博主", "123456", &profile);
+        assert!(md.starts_with("---\nname: \"测试博主\"\nuid: \"123456\"\n---\n"));
+        assert!(md.contains("## 语义关键词"));
+        assert!(md.contains("- 核心关键词：架构、咖啡"));
+        assert!(md.contains("- 工作：Rust、重构"));
+        assert!(md.contains("- 生活：手冲"));
+        assert!(!md.contains("- 娱乐："));
+        assert!(md.contains("## 有趣发现"));
+        assert!(md.contains("### 矛盾点"));
+        assert!(md.contains("自称早睡却常在凌晨发微博"));
+        assert!(md.contains("引用：昨晚两点还在写代码"));
+        assert!(md.contains("### 成长轨迹"));
+        assert!(md.contains("从焦虑追赶变得更笃定"));
+        assert!(md.contains("代表微博：加班到十点"));
+        assert!(md.contains("### 社交角色"));
+        assert!(md.contains("冷笑话贡献者"));
+        assert!(md.contains("### 隐藏模式"));
+        assert!(md.contains("周二晚上常发长思考"));
+    }
+
+    #[test]
+    fn omits_ai_only_sections_when_only_local_stats_exist() {
+        let profile = sample_local_profile();
+        let md = build_profile_analysis_markdown("测试博主", "123456", &profile);
+
+        assert!(md.contains("## 基础信息"));
+        assert!(md.contains("春天(4)"));
+        assert!(md.contains("北京(6)"));
+        assert!(!md.contains("## 语义关键词"));
+        assert!(!md.contains("## 有趣发现"));
+    }
 }

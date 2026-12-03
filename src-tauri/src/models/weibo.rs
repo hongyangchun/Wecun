@@ -66,6 +66,8 @@ pub struct RawPost {
     #[serde(default)]
     pub pic_infos: Option<serde_json::Value>,
     #[serde(default)]
+    pub pic_ids: Option<Vec<String>>,
+    #[serde(default)]
     pub retweeted_status: Option<Box<RawPost>>,
     #[serde(default)]
     pub page_info: Option<serde_json::Value>,

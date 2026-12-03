@@ -1,6 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import ProfilePanel from "../components/ProfilePanel";
+import * as bridge from "../lib/tauri-bridge";
 import type { BasicStats, ProfileResult } from "../types/contracts";
 
 vi.mock("../lib/tauri-bridge", () => ({
@@ -65,5 +67,39 @@ describe("ProfilePanel", () => {
     renderPanel({ ...localOnly, aiConfigured: true, aiError: "余额不足" });
 
     expect(screen.getByRole("alert")).toHaveProperty("textContent", "AI 分析没有成功：余额不足");
+  });
+
+  it("updates the panel immediately when the saved AI key is cleared", async () => {
+    vi.mocked(bridge.clearAiKey).mockResolvedValue(undefined);
+
+    function Harness() {
+      const [profile, setProfile] = useState<ProfileResult>({
+        ...localOnly,
+        aiConfigured: true,
+        aiError: "余额不足",
+      });
+      return (
+        <ProfilePanel
+          profile={profile}
+          authorName="测试"
+          onExportReport={vi.fn().mockResolvedValue("/tmp/report.md")}
+          onClose={vi.fn()}
+          onAnalyze={vi.fn()}
+          onAiKeyCleared={() =>
+            setProfile((current) => ({ ...current, aiConfigured: false, aiError: null }))
+          }
+        />
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByText("AI 分析没有成功：余额不足")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "清除已保存的密钥" }));
+
+    await waitFor(() => expect(bridge.clearAiKey).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByText(/AI 分析没有成功/)).toBeNull());
+    expect(screen.queryByRole("button", { name: "清除已保存的密钥" })).toBeNull();
+    expect(screen.getByRole("button", { name: "保存并分析" })).toBeTruthy();
   });
 });

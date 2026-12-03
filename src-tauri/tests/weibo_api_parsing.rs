@@ -150,3 +150,39 @@ fn test_normalize_favorites_post_with_empty_uid() {
     assert!(post.source_url.contains("2166767661"));
     assert!(post.source_url.contains("Ofav001abc"));
 }
+
+#[test]
+fn test_parse_pic_ids_ordering_and_missing_dimensions() {
+    let raw: wecun_lib::models::RawPost = serde_json::from_str(
+        r#"{
+            "mblogid": "Qgrid001",
+            "created_at": "Thu Apr 02 09:30:36 +0800 2026",
+            "text": "<p>九宫格</p>",
+            "pic_ids": ["pic_z", "pic_a", "pic_m"],
+            "pic_infos": {
+                "pic_a": { "large": { "url": "https://wx1.sinaimg.cn/large/a.jpg", "width": "1200", "height": "900" } },
+                "pic_m": { "large": { "url": "https://wx1.sinaimg.cn/large/m.jpg" } },
+                "pic_z": { "large": { "url": "https://wx1.sinaimg.cn/large/z.jpg", "width": 1080, "height": 1080 } }
+            },
+            "user": { "id": 1, "screen_name": "测试用户" }
+        }"#,
+    )
+    .unwrap();
+
+    let post = to_weibo_post(&raw, "1");
+    let urls: Vec<&str> = post
+        .images
+        .iter()
+        .map(|img| img.original_url.as_str())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://wx1.sinaimg.cn/large/z.jpg",
+            "https://wx1.sinaimg.cn/large/a.jpg",
+            "https://wx1.sinaimg.cn/large/m.jpg",
+        ]
+    );
+    assert_eq!((post.images[1].width, post.images[1].height), (1200, 900));
+    assert_eq!((post.images[2].width, post.images[2].height), (0, 0));
+}

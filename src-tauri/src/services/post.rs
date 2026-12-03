@@ -1,6 +1,7 @@
 //! What a Weibo post is, as far as this app is concerned: how its date is written, when its text is
 //! a truncated long post, how the raw API shape becomes the stored one. Pure functions, no I/O.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
@@ -242,7 +243,7 @@ pub fn to_weibo_post(raw: &RawPost, uid: &str) -> WeiboPost {
         mblogid: raw.mblogid.clone(),
         created_at: raw.created_at.clone(),
         text: raw.text.clone(),
-        images: parse_images(&raw.pic_infos),
+        images: parse_images(&raw.pic_infos, raw.pic_ids.as_deref()),
         is_repost,
         repost_user,
         repost_text,
@@ -315,7 +316,10 @@ fn extract_hashtags_from_text(text: &str) -> Vec<String> {
     result
 }
 
-fn parse_images(pic_infos: &Option<serde_json::Value>) -> Vec<WeiboImage> {
+fn parse_images(
+    pic_infos: &Option<serde_json::Value>,
+    pic_ids: Option<&[String]>,
+) -> Vec<WeiboImage> {
     let Some(obj) = pic_infos else {
         return vec![];
     };
@@ -323,25 +327,62 @@ fn parse_images(pic_infos: &Option<serde_json::Value>) -> Vec<WeiboImage> {
         return vec![];
     };
 
-    map.values()
-        .filter_map(|v| {
-            let large = v.get("large")?;
-            let url = large.get("url")?.as_str()?;
-            let width = large.get("width")?.as_u64()? as u32;
-            let height = large.get("height")?.as_u64()? as u32;
-            Some(WeiboImage {
-                // Weibo writes protocol-relative URLs for some sizes.
-                original_url: if url.starts_with("http") {
-                    url.to_string()
-                } else {
-                    format!("https:{url}")
-                },
-                local_path: None,
-                width,
-                height,
-            })
-        })
-        .collect()
+    if let Some(ids) = pic_ids.filter(|ids| !ids.is_empty()) {
+        let mut seen = HashSet::with_capacity(ids.len());
+        let mut images = Vec::with_capacity(map.len());
+        for id in ids {
+            if seen.insert(id.as_str()) {
+                if let Some(image) = map.get(id).and_then(parse_single_image) {
+                    images.push(image);
+                }
+            }
+        }
+        for (id, value) in map {
+            if !seen.contains(id.as_str()) {
+                if let Some(image) = parse_single_image(value) {
+                    images.push(image);
+                }
+            }
+        }
+        return images;
+    }
+
+    map.values().filter_map(parse_single_image).collect()
+}
+
+fn parse_single_image(value: &serde_json::Value) -> Option<WeiboImage> {
+    let preferred = value
+        .get("large")
+        .or_else(|| value.get("original"))
+        .or_else(|| value.get("largest"))?;
+    let url = preferred.get("url")?.as_str()?.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let width = json_dimension(preferred.get("width"));
+    let height = json_dimension(preferred.get("height"));
+    Some(WeiboImage {
+        // Weibo writes protocol-relative URLs for some sizes.
+        original_url: if url.starts_with("http") {
+            url.to_string()
+        } else {
+            format!("https:{url}")
+        },
+        local_path: None,
+        width,
+        height,
+    })
+}
+
+fn json_dimension(value: Option<&serde_json::Value>) -> u32 {
+    match value {
+        Some(serde_json::Value::Number(num)) => num
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0),
+        Some(serde_json::Value::String(text)) => text.trim().parse::<u32>().unwrap_or(0),
+        _ => 0,
+    }
 }
 
 #[cfg(test)]
@@ -517,5 +558,46 @@ mod tests {
                 .unwrap()
                 .timestamp()
         );
+    }
+
+    #[test]
+    fn preserves_pic_ids_order_and_accepts_flexible_image_dimensions() {
+        let raw = RawPost {
+            mblogid: "Qpic1".to_string(),
+            created_at: "2024-03-18 09:00:00".to_string(),
+            text: "多图测试".to_string(),
+            pic_ids: Some(vec![
+                "pic_z".to_string(),
+                "pic_a".to_string(),
+                "pic_m".to_string(),
+            ]),
+            pic_infos: Some(serde_json::json!({
+                "pic_a": { "large": { "url": "https://wx1.sinaimg.cn/large/a.jpg", "width": "800", "height": "600" } },
+                "pic_extra": { "original": { "url": "https://wx1.sinaimg.cn/original/extra.jpg" } },
+                "pic_m": { "largest": { "url": "https://wx1.sinaimg.cn/largest/m.jpg" } },
+                "pic_z": { "large": { "url": "https://wx1.sinaimg.cn/large/z.jpg", "width": 1080, "height": 1920 } }
+            })),
+            ..Default::default()
+        };
+
+        let post = to_weibo_post(&raw, "123");
+        let urls: Vec<&str> = post
+            .images
+            .iter()
+            .map(|img| img.original_url.as_str())
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "https://wx1.sinaimg.cn/large/z.jpg",
+                "https://wx1.sinaimg.cn/large/a.jpg",
+                "https://wx1.sinaimg.cn/largest/m.jpg",
+                "https://wx1.sinaimg.cn/original/extra.jpg",
+            ]
+        );
+        assert_eq!((post.images[0].width, post.images[0].height), (1080, 1920));
+        assert_eq!((post.images[1].width, post.images[1].height), (800, 600));
+        assert_eq!((post.images[2].width, post.images[2].height), (0, 0));
+        assert_eq!((post.images[3].width, post.images[3].height), (0, 0));
     }
 }

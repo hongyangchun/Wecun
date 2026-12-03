@@ -396,6 +396,7 @@ function AppShell() {
                 onExportReport={profile.exportReport}
                 onClose={profile.close}
                 onAnalyze={() => void profile.analyze()}
+                onAiKeyCleared={profile.clearAiState}
               />
             </div>
           </div>

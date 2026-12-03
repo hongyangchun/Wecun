@@ -11,6 +11,8 @@ interface ProfilePanelProps {
   onClose: () => void;
   /** Run the analysis again, after a key was saved. */
   onAnalyze: () => void;
+  /** Sync panel state when the saved AI key is cleared. */
+  onAiKeyCleared?: () => void;
 }
 
 const sectionStyle: React.CSSProperties = {
@@ -93,6 +95,7 @@ export default function ProfilePanel({
   onExportReport,
   onClose,
   onAnalyze,
+  onAiKeyCleared,
 }: ProfilePanelProps) {
   const { basicStats, contentAnalysis, deepProfile } = profile;
   const [isExporting, setIsExporting] = useState(false);
@@ -421,6 +424,7 @@ export default function ProfilePanel({
         configured={Boolean(profile.aiConfigured)}
         error={profile.aiError}
         onSaved={onAnalyze}
+        onCleared={onAiKeyCleared}
       />
 
       <div style={{
