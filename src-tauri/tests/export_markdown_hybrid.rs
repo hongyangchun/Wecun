@@ -305,3 +305,51 @@ async fn markdown_export_renders_repost_text() {
     assert!(rendered.contains("> 被转发的原微博正文"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[tokio::test]
+async fn per_post_export_removes_stale_markdown_files_while_keeping_non_markdown_assets() {
+    let dir = temp_dir("stale-cleanup");
+    let mut post1 = linked_post();
+    post1.mblogid = "Okeep1".to_string();
+    post1.text = "<p>保留的第一条微博</p>".to_string();
+    let mut post2 = linked_post();
+    post2.mblogid = "Ostale2".to_string();
+    post2.text = "<p>将被移除的旧微博</p>".to_string();
+
+    let ctx = ExportContext {
+        date_range_label: "2024-01-01至2024-01-31".to_string(),
+        type_label: "微博备份".to_string(),
+    };
+
+    export_per_post(&[post1.clone(), post2], &dir, &ctx)
+        .await
+        .unwrap();
+
+    let obsidian_dir = dir.join("obsidian");
+    std::fs::write(obsidian_dir.join("notes.txt"), "keep").unwrap();
+    std::fs::create_dir_all(obsidian_dir.join("sub")).unwrap();
+    std::fs::write(obsidian_dir.join("sub").join("nested.md"), "keep").unwrap();
+
+    export_per_post(&[post1], &dir, &ctx).await.unwrap();
+
+    let top_md: Vec<_> = std::fs::read_dir(&obsidian_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| name.ends_with(".md"))
+        .collect();
+
+    assert_eq!(
+        top_md.len(),
+        2,
+        "only the surviving post and index.md stay: {top_md:?}"
+    );
+    assert!(top_md.iter().any(|name| name == "index.md"));
+    assert!(top_md.iter().any(|name| name.contains("保留的第一条微博")));
+    assert!(!top_md.iter().any(|name| name.contains("将被移除的旧微博")));
+    assert!(obsidian_dir.join("notes.txt").exists());
+    assert!(obsidian_dir.join("sub").join("nested.md").exists());
+
+    std::fs::remove_dir_all(&dir).ok();
+}

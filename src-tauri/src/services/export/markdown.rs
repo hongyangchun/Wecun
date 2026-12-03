@@ -1,5 +1,6 @@
 //! Markdown exports: everything in one file, or one file per post for Obsidian.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use tokio::fs;
@@ -67,6 +68,7 @@ pub async fn export_per_post(
             .collect::<Vec<_>>(),
     );
 
+    let mut written_files: HashSet<String> = HashSet::with_capacity(filenames.len() + 1);
     for (post, filename) in posts.iter().zip(filenames) {
         fs::write(posts_dir.join(&filename), format_post(post, true))
             .await
@@ -75,11 +77,43 @@ pub async fn export_per_post(
             "- [{} — {}](./{})\n",
             post.author, post.created_at, filename
         ));
+        written_files.insert(filename);
     }
 
     let index_path = posts_dir.join("index.md");
     fs::write(&index_path, index).await.map_err(AppError::Io)?;
+    written_files.insert("index.md".to_string());
+
+    remove_stale_markdown_files(&posts_dir, &written_files).await;
     Ok(index_path)
+}
+
+async fn remove_stale_markdown_files(posts_dir: &Path, keep: &HashSet<String>) {
+    let Ok(mut entries) = fs::read_dir(posts_dir).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(file_type) = entry.file_type().await else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let is_markdown = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        if !is_markdown {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if !keep.contains(&name) {
+            let _ = fs::remove_file(path).await;
+        }
+    }
 }
 
 /// The first words of the post, for its file name.
