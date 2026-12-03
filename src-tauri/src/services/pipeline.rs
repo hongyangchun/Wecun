@@ -91,8 +91,8 @@ impl<R: Runtime> ProgressSink for AppSink<'_, R> {
 /// so resuming them skipped posts that were fetched but never handled. Only checkpoints that carry
 /// this schema are safe to resume.
 const CHECKPOINT_SCHEMA: u32 = 2;
-const CHECKPOINT_EVERY_POSTS: usize = 50;
-const CHECKPOINT_EVERY: Duration = Duration::from_secs(10);
+const CHECKPOINT_EVERY_POSTS: usize = 200;
+const CHECKPOINT_EVERY: Duration = Duration::from_secs(20);
 /// Weibo may return an empty page in the middle of a timeline; two in a row means the end.
 const MAX_EMPTY_PAGES: usize = 2;
 /// Several pages in a row that only contain already-saved posts mean pagination is stuck.
@@ -2081,7 +2081,9 @@ mod tests {
         assert!(bundle.checkpoint.is_none());
         assert_eq!(bundle.backup.map(|backup| backup.post_count), Some(8));
         assert_eq!(
-            cache::inspect_backup(&dir.to_string_lossy()).map(|backup| backup.post_count),
+            cache::inspect_backup(&dir.to_string_lossy())
+                .await
+                .map(|backup| backup.post_count),
             Some(8)
         );
         assert_eq!(outcome.summary(), "更新完成！新增 2 条微博，共 8 条");
@@ -2216,7 +2218,9 @@ mod tests {
         let checkpoint = cache_in(&dir).await.checkpoint.expect("a checkpoint");
         assert_eq!((checkpoint.last_page, checkpoint.base_posts), (2, 6));
         assert!(
-            cache::inspect_backup(&dir.to_string_lossy()).is_none(),
+            cache::inspect_backup(&dir.to_string_lossy())
+                .await
+                .is_none(),
             "an interrupted run is not a finished backup any more"
         );
 

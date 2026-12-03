@@ -23,17 +23,23 @@ pub async fn analyze<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<ProfileResult, AppError> {
     let bundle = cache::load_cache_bundle(output_dir).await?;
-    let posts = &bundle.posts;
+    let posts = bundle.posts;
 
     if posts.is_empty() {
         return Err(AppError::ApiError("没有可分析的微博数据".to_string()));
     }
 
-    let local_stats = local_analyzer::LocalAnalyzer::analyze(posts);
+    let (posts, local_stats) = tokio::task::spawn_blocking(move || {
+        let stats = local_analyzer::LocalAnalyzer::analyze(&posts);
+        (posts, stats)
+    })
+    .await
+    .map_err(|error| AppError::ApiError(format!("本地分析任务异常: {error}")))?;
+
     let api_key = ai_key::read(app);
     let ai_configured = api_key.is_some();
     let (deep_profile, ai_error) = match api_key {
-        Some(key) => match DeepSeekClient::new(key).analyze(posts).await {
+        Some(key) => match DeepSeekClient::new(key).analyze(&posts).await {
             Ok(profile) => (Some(profile), None),
             Err(error) => {
                 log::warn!("AI profile analysis failed: {error}");

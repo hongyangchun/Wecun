@@ -21,7 +21,7 @@ pub struct SavedSession {
 
 /// The saved session, or `None` when there is none or its cookie is blank.
 pub fn load<R: Runtime>(app: &AppHandle<R>) -> Option<SavedSession> {
-    let path = session_file_path(app);
+    let path = session_file_path(app)?;
     let content = fs::read_to_string(path).ok()?;
     let session: SavedSession = serde_json::from_str(&content).ok()?;
     (!session.cookie.trim().is_empty()).then_some(session)
@@ -49,20 +49,25 @@ pub fn save_user<R: Runtime>(app: &AppHandle<R>, uid: &str, screen_name: &str) {
 }
 
 pub fn clear<R: Runtime>(app: &AppHandle<R>) {
-    let _ = fs::remove_file(session_file_path(app));
+    if let Some(path) = session_file_path(app) {
+        let _ = fs::remove_file(path);
+    }
 }
 
-fn session_file_path<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
+fn session_file_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path()
         .app_data_dir()
-        .unwrap_or_default()
-        .join(SESSION_FILE_NAME)
+        .ok()
+        .map(|dir| dir.join(SESSION_FILE_NAME))
 }
 
 /// Written to a temporary file first and renamed into place, so a crash never leaves a half
 /// session behind. The temporary file is private from the first byte.
 fn write<R: Runtime>(app: &AppHandle<R>, session: &SavedSession) {
-    let path = session_file_path(app);
+    let Some(path) = session_file_path(app) else {
+        log::warn!("could not locate app_data_dir; session not persisted");
+        return;
+    };
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -83,11 +88,14 @@ fn write<R: Runtime>(app: &AppHandle<R>, session: &SavedSession) {
         file.write_all(content.as_bytes())
     };
     if write_private().is_err() {
+        let _ = fs::remove_file(&tmp_path);
         return;
     }
     if fs::rename(&tmp_path, &path).is_err() {
         // Windows does not rename over an existing file.
         let _ = fs::remove_file(&path);
-        let _ = fs::rename(&tmp_path, &path);
+        if fs::rename(&tmp_path, &path).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
     }
 }

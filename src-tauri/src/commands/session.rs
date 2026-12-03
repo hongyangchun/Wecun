@@ -13,8 +13,11 @@ pub async fn open_login_window(app: tauri::AppHandle) -> Result<(), String> {
 
 /// The saved session, when there is one.
 #[tauri::command]
-pub fn get_saved_session(app: tauri::AppHandle) -> Option<SavedSession> {
-    session::load(&app)
+pub async fn get_saved_session(app: tauri::AppHandle) -> Option<SavedSession> {
+    tokio::task::spawn_blocking(move || session::load(&app))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// The signed-in account, read from Weibo with the saved cookie so the window can show who is
@@ -60,9 +63,9 @@ pub fn set_cookie(cookie: String, app: tauri::AppHandle) {
 
 /// Forgets the session, in memory and on disk.
 #[tauri::command]
-pub fn clear_saved_cookie(app: tauri::AppHandle) {
+pub async fn clear_saved_cookie(app: tauri::AppHandle) {
     app.state::<AppState>().set_cookie(String::new());
-    session::clear(&app);
+    let _ = tokio::task::spawn_blocking(move || session::clear(&app)).await;
 }
 
 /// The cookie a request should use: the session in memory, or the saved one when the window has

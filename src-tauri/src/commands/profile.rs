@@ -21,14 +21,17 @@ pub async fn export_profile(output_dir: String, profile: ProfileResult) -> Resul
 }
 
 #[tauri::command]
-pub fn set_ai_key(key: String, app: tauri::AppHandle) -> Result<(), String> {
+pub async fn set_ai_key(key: String, app: tauri::AppHandle) -> Result<(), String> {
     if key.trim().is_empty() {
         return Err("密钥不能为空".to_string());
     }
-    ai_key::save(&app, &key).map_err(|error| error.to_string())
+    tokio::task::spawn_blocking(move || ai_key::save(&app, &key))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn clear_ai_key(app: tauri::AppHandle) {
-    ai_key::clear(&app);
+pub async fn clear_ai_key(app: tauri::AppHandle) {
+    let _ = tokio::task::spawn_blocking(move || ai_key::clear(&app)).await;
 }

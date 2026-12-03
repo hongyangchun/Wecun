@@ -53,6 +53,6 @@ pub async fn export_posts(request: ExportRequest, app: tauri::AppHandle) -> Resu
 /// The finished backup in `output_dir`, when there is one, so the UI can offer to update or
 /// export it instead of downloading everything again.
 #[tauri::command]
-pub fn inspect_backup(output_dir: String) -> Option<crate::models::BackupMeta> {
-    cache::inspect_backup(&output_dir)
+pub async fn inspect_backup(output_dir: String) -> Option<crate::models::BackupMeta> {
+    cache::inspect_backup(&output_dir).await
 }

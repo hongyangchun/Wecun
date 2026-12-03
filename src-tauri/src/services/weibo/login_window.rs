@@ -216,22 +216,40 @@ const WEIBO_QR_ONLY_SCRIPT: &str = r#"
 
   function start() {
     ensureStyle();
-    tryOpenQr();
-    const observer = new MutationObserver(() => {
-      tryOpenQr();
+    let observer = null;
+    let timer = null;
+
+    function stopWatching() {
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+
+    if (tryOpenQr()) {
+      return;
+    }
+
+    observer = new MutationObserver(() => {
+      if (tryOpenQr()) {
+        stopWatching();
+      }
     });
     if (document.documentElement) {
       observer.observe(document.documentElement, { childList: true, subtree: true });
     }
-    const timer = setInterval(() => {
-      tryOpenQr();
-      if (qrOpened) {
-        clearInterval(timer);
+    timer = setInterval(() => {
+      if (tryOpenQr() || qrOpened) {
+        stopWatching();
       }
     }, 100);
     setTimeout(() => {
       reveal();
-      clearInterval(timer);
+      stopWatching();
     }, 5000);
   }
 

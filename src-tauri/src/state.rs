@@ -4,7 +4,12 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 
-const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+#[cfg(target_os = "macos")]
+const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+#[cfg(target_os = "windows")]
+const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
 /// At least this long between two requests to Weibo, whichever command made them.
 pub const REQUEST_INTERVAL: Duration = Duration::from_millis(1000);
@@ -63,6 +68,19 @@ impl AppState {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancel_flag.load(Ordering::Relaxed)
+    }
+
+    /// Resolves as soon as cancellation is requested (or immediately if already cancelled).
+    pub async fn wait_cancelled(&self) {
+        if self.is_cancelled() {
+            return;
+        }
+        let notified = self.cancel_notify.notified();
+        tokio::pin!(notified);
+        if self.is_cancelled() {
+            return;
+        }
+        notified.await;
     }
 
     /// Sleep for `duration`, returning `true` early if a cancellation is triggered.

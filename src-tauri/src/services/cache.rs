@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use tokio::fs;
 
 use crate::error::AppError;
@@ -9,19 +10,32 @@ const CACHE_DIR_NAME: &str = ".weibo-cache";
 const CACHE_FILE_NAME: &str = "posts.json";
 const BACKUP_FILE_NAME: &str = "backup.json";
 
+#[derive(Serialize)]
+struct CachedPostsRef<'a> {
+    export_context: &'a ExportContext,
+    posts: &'a [WeiboPost],
+    checkpoint: Option<&'a CheckpointMeta>,
+    backup: Option<&'a BackupMeta>,
+    skipped_ids: &'a [String],
+}
+
 fn cache_dir(output_dir: &str) -> PathBuf {
     Path::new(output_dir).join(CACHE_DIR_NAME)
 }
 
 async fn write_atomic(path: &Path, content: &str) -> Result<(), AppError> {
     let tmp_path = path.with_extension("json.tmp");
-    fs::write(&tmp_path, content).await.map_err(AppError::Io)?;
+    if let Err(err) = fs::write(&tmp_path, content).await {
+        let _ = fs::remove_file(&tmp_path).await;
+        return Err(AppError::Io(err));
+    }
     if let Err(err) = fs::rename(&tmp_path, path).await {
         // Fallback on platforms where rename over an existing file can fail
         let _ = fs::remove_file(path).await;
-        fs::rename(&tmp_path, path)
-            .await
-            .map_err(|_| AppError::Io(err))?;
+        if fs::rename(&tmp_path, path).await.is_err() {
+            let _ = fs::remove_file(&tmp_path).await;
+            return Err(AppError::Io(err));
+        }
     }
     Ok(())
 }
@@ -34,12 +48,12 @@ pub async fn save_cache_checkpoint(
 ) -> Result<(), AppError> {
     let dir = cache_dir(output_dir);
     fs::create_dir_all(&dir).await.map_err(AppError::Io)?;
-    let json = serde_json::to_string(&CachedPosts {
-        export_context: export_context.clone(),
-        posts: posts.to_vec(),
-        checkpoint: Some(checkpoint),
+    let json = serde_json::to_string(&CachedPostsRef {
+        export_context,
+        posts,
+        checkpoint: Some(&checkpoint),
         backup: None,
-        skipped_ids: Vec::new(),
+        skipped_ids: &[],
     })
     .map_err(|e| AppError::Parse(e.to_string()))?;
     let path = dir.join(CACHE_FILE_NAME);
@@ -63,12 +77,12 @@ pub async fn save_finished_backup(
 
     let dir = cache_dir(output_dir);
     fs::create_dir_all(&dir).await.map_err(AppError::Io)?;
-    let json = serde_json::to_string_pretty(&CachedPosts {
-        export_context,
-        posts: posts.to_vec(),
+    let json = serde_json::to_string_pretty(&CachedPostsRef {
+        export_context: &export_context,
+        posts,
         checkpoint: None,
-        backup: Some(backup.clone()),
-        skipped_ids,
+        backup: Some(&backup),
+        skipped_ids: &skipped_ids,
     })
     .map_err(|e| AppError::Parse(e.to_string()))?;
     write_atomic(&dir.join(CACHE_FILE_NAME), &json).await?;
@@ -80,8 +94,10 @@ pub async fn save_finished_backup(
 }
 
 /// The finished backup in `output_dir`, when there is one.
-pub fn inspect_backup(output_dir: &str) -> Option<BackupMeta> {
-    let content = std::fs::read_to_string(cache_dir(output_dir).join(BACKUP_FILE_NAME)).ok()?;
+pub async fn inspect_backup(output_dir: &str) -> Option<BackupMeta> {
+    let content = fs::read_to_string(cache_dir(output_dir).join(BACKUP_FILE_NAME))
+        .await
+        .ok()?;
     serde_json::from_str(&content).ok()
 }
 
@@ -96,7 +112,9 @@ pub fn clear(output_dir: &str) {
 pub async fn load_cache_bundle(output_dir: &str) -> Result<CachedPosts, AppError> {
     let path = cache_dir(output_dir).join(CACHE_FILE_NAME);
     let content = fs::read_to_string(&path).await.map_err(AppError::Io)?;
-    parse_cached_posts(&content)
+    tokio::task::spawn_blocking(move || parse_cached_posts(&content))
+        .await
+        .map_err(|e| AppError::Parse(e.to_string()))?
 }
 
 fn parse_cached_posts(content: &str) -> Result<CachedPosts, AppError> {
@@ -259,7 +277,10 @@ mod tests {
     async fn a_finished_backup_round_trips_with_its_description_and_the_posts_it_left_out() {
         let (dir, text) = temp_output_dir("finished-backup").await;
         let posts = vec![sample_post("finished-post"), sample_post("second-post")];
-        assert!(inspect_backup(&text).is_none(), "nothing is there yet");
+        assert!(
+            inspect_backup(&text).await.is_none(),
+            "nothing is there yet"
+        );
 
         save_finished_backup(
             &posts,
@@ -274,7 +295,9 @@ mod tests {
         .await
         .expect("a finished backup is saved");
 
-        let inspected = inspect_backup(&text).expect("the backup can be inspected");
+        let inspected = inspect_backup(&text)
+            .await
+            .expect("the backup can be inspected");
         assert_eq!(
             inspected.post_count, 2,
             "the count comes from the posts, not from the caller"
@@ -298,7 +321,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(inspect_backup(&text).is_none());
+        assert!(inspect_backup(&text).await.is_none());
         let bundle = load_cache_bundle(&text).await.unwrap();
         assert_eq!(
             bundle.checkpoint.map(|checkpoint| checkpoint.last_page),
@@ -306,7 +329,7 @@ mod tests {
         );
 
         clear(&text);
-        assert!(inspect_backup(&text).is_none());
+        assert!(inspect_backup(&text).await.is_none());
         assert!(
             load_cache_bundle(&text).await.is_err(),
             "a run that starts over is not mistaken for a continuation"
