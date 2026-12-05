@@ -6,9 +6,10 @@
 // instead. Keep the rules cheap and textual: this is a tripwire, not a type checker.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = new URL("../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const RUST = join(ROOT, "src-tauri/src");
 const TS = join(ROOT, "src");
 
@@ -27,6 +28,303 @@ const read = (path) => readFileSync(path, "utf8");
 /** The rules. `check` returns a list of violation strings. */
 const rules = [];
 const rule = (id, description, check) => rules.push({ id, description, check });
+
+// ── Shared lightweight source scanners (comments, attributes, use trees) ─────────────────────
+
+/** Advance past a Rust string, raw string, or char literal starting at `index`; returns `index` if none. */
+function skipRustLiteral(source, index) {
+  const ch = source[index];
+  if (ch === '"') {
+    let i = index + 1;
+    while (i < source.length) {
+      if (source[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (source[i] === '"') return i + 1;
+      i++;
+    }
+    return source.length;
+  }
+  const prev = index > 0 ? source[index - 1] : "";
+  if (!/[A-Za-z0-9_]/.test(prev)) {
+    let cursor = index;
+    if ((ch === "b" || ch === "c") && source[cursor + 1] === "r") cursor += 2;
+    else if (ch === "r") cursor += 1;
+    if (cursor > index) {
+      let hashes = 0;
+      while (source[cursor] === "#") {
+        hashes++;
+        cursor++;
+      }
+      if (source[cursor] === '"') {
+        cursor++;
+        const closing = '"' + "#".repeat(hashes);
+        const end = source.indexOf(closing, cursor);
+        return end === -1 ? source.length : end + closing.length;
+      }
+    }
+  }
+  if (ch === "'") {
+    const match = source.slice(index).match(/^'(?:\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/);
+    if (match) return index + match[0].length;
+  }
+  return index;
+}
+
+/** Strip Rust `//` and nested `/* ... *\/` comments while respecting string and char literals. */
+function stripRustComments(source, { stripStrings = false } = {}) {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    if (source[i] === "/" && source[i + 1] === "/") {
+      i += 2;
+      while (i < source.length && source[i] !== "\n") i++;
+      continue;
+    }
+    if (source[i] === "/" && source[i + 1] === "*") {
+      let depth = 1;
+      i += 2;
+      out += " ";
+      while (i < source.length && depth > 0) {
+        if (source[i] === "/" && source[i + 1] === "*") {
+          depth++;
+          i += 2;
+        } else if (source[i] === "*" && source[i + 1] === "/") {
+          depth--;
+          i += 2;
+        } else {
+          if (source[i] === "\n") out += "\n";
+          i++;
+        }
+      }
+      continue;
+    }
+    const literalEnd = skipRustLiteral(source, i);
+    if (literalEnd > i) {
+      out += stripStrings ? '""' : source.slice(i, literalEnd);
+      i = literalEnd;
+      continue;
+    }
+    out += source[i];
+    i++;
+  }
+  return out;
+}
+
+/** Strip TypeScript `//` and `/* ... *\/` comments while respecting string and template literals. */
+function stripTsComments(source) {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < source.length) {
+        if (source[i] === "\\") {
+          out += source.slice(i, i + 2);
+          i += 2;
+          continue;
+        }
+        out += source[i];
+        if (source[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "/") {
+      i += 2;
+      while (i < source.length && source[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && source[i + 1] === "*") {
+      i += 2;
+      out += " ";
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n";
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+/** Find matching closing delimiter starting at `openIdx` (where `source[openIdx] === open`), ignoring Rust literals. */
+function findClosingDelimiter(source, openIdx, open, close) {
+  let depth = 0;
+  let i = openIdx;
+  while (i < source.length) {
+    const literalEnd = skipRustLiteral(source, i);
+    if (literalEnd > i) {
+      i = literalEnd;
+      continue;
+    }
+    if (source[i] === open) depth++;
+    else if (source[i] === close) {
+      depth--;
+      if (depth === 0) return i;
+    }
+    i++;
+  }
+  return -1;
+}
+
+/** Advance past a variant payload/discriminant or struct field type until the next top-level `,` (or end). */
+function skipToTopLevelComma(text, start) {
+  let i = start;
+  let angleDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  while (i < text.length) {
+    const literalEnd = skipRustLiteral(text, i);
+    if (literalEnd > i) {
+      i = literalEnd;
+      continue;
+    }
+    const ch = text[i];
+    if (ch === "," && angleDepth === 0 && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
+      return i + 1;
+    }
+    if (ch === "(") parenDepth++;
+    else if (ch === ")" && parenDepth > 0) parenDepth--;
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]" && bracketDepth > 0) bracketDepth--;
+    else if (ch === "{") braceDepth++;
+    else if (ch === "}" && braceDepth > 0) braceDepth--;
+    else if (ch === "<") angleDepth++;
+    else if (ch === ">" && angleDepth > 0) {
+      const prev = i > 0 ? text[i - 1] : "";
+      if (prev !== "-" && prev !== "=") angleDepth--;
+    }
+    i++;
+  }
+  return i;
+}
+
+/** Return the contiguous run of `#[...]` attributes immediately preceding `targetIndex` in comment-stripped Rust source. */
+function findPrecedingAttributes(cleanSource, targetIndex) {
+  let i = 0;
+  let attrs = [];
+  while (i < targetIndex) {
+    if (/\s/.test(cleanSource[i])) {
+      i++;
+      continue;
+    }
+    if (cleanSource[i] === "#" && cleanSource[i + 1] === "[") {
+      const end = findClosingDelimiter(cleanSource, i + 1, "[", "]");
+      if (end === -1 || end >= targetIndex) break;
+      attrs.push(cleanSource.slice(i, end + 1));
+      i = end + 1;
+      continue;
+    }
+    attrs = [];
+    const literalEnd = skipRustLiteral(cleanSource, i);
+    i = literalEnd > i ? literalEnd : i + 1;
+  }
+  return attrs;
+}
+
+/** Extract the inner argument string of a `#[serde(...)]` attribute, or null for non-serde attributes. */
+function extractSerdeArgs(attr) {
+  const match = attr.match(/^#\[\s*serde\s*\(([\s\S]*)\)\s*\]$/);
+  return match ? match[1] : null;
+}
+
+/** Extract a top-level `key = "..."` string value from inside a `serde(...)` argument list. */
+function extractSerdeStringArg(args, key) {
+  let i = 0;
+  let parenDepth = 0;
+  while (i < args.length) {
+    const literalEnd = skipRustLiteral(args, i);
+    if (literalEnd > i) {
+      i = literalEnd;
+      continue;
+    }
+    const ch = args[i];
+    if (ch === "(") {
+      parenDepth++;
+      i++;
+      continue;
+    }
+    if (ch === ")" && parenDepth > 0) {
+      parenDepth--;
+      i++;
+      continue;
+    }
+    if (parenDepth === 0 && /[A-Za-z_]/.test(ch)) {
+      const ident = args.slice(i).match(/^[A-Za-z_]\w*/)[0];
+      i += ident.length;
+      if (ident === key) {
+        const rest = args.slice(i).match(/^\s*=\s*"((?:\\.|[^"\\])*)"/);
+        if (rest) return rest[1];
+      }
+      continue;
+    }
+    i++;
+  }
+  return null;
+}
+
+function splitTopLevelCommas(text) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}") depth--;
+    else if (text[i] === "," && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+/** Recursively expand a Rust `use` tree into full `::`-separated paths (aliases stripped). */
+function expandUseTree(tree, prefix = "") {
+  const paths = [];
+  for (const rawItem of splitTopLevelCommas(tree)) {
+    const item = rawItem.trim();
+    if (!item) continue;
+    const openIdx = item.indexOf("{");
+    if (openIdx !== -1) {
+      const closeIdx = item.lastIndexOf("}");
+      if (closeIdx <= openIdx) continue;
+      const head = item.slice(0, openIdx).replace(/\s+/g, "").replace(/:+$/, "");
+      const nextPrefix = prefix ? (head ? `${prefix}::${head}` : prefix) : head;
+      paths.push(...expandUseTree(item.slice(openIdx + 1, closeIdx), nextPrefix));
+      continue;
+    }
+    const clean = item.replace(/\bas\s+\w+\s*$/, "").replace(/\s+/g, "");
+    if (!clean) continue;
+    if (clean === "self") {
+      if (prefix) paths.push(prefix);
+    } else {
+      paths.push(prefix ? `${prefix}::${clean}` : clean);
+    }
+  }
+  return paths;
+}
+
+/** Expand every `use ...;` statement in comment/string-stripped Rust source into full paths. */
+function expandRustUsePaths(strippedSource) {
+  const paths = [];
+  for (const [, tree] of strippedSource.matchAll(/\buse\s+([A-Za-z0-9_#:{},\s*]+);/g)) {
+    paths.push(...expandUseTree(tree));
+  }
+  return paths;
+}
 
 // ── Rust: dependency direction ───────────────────────────────────────────────────────────────
 
@@ -85,10 +383,19 @@ rule("R12", "Weibo endpoint paths live only in services/weibo/", () =>
     .map((file) => `${rel(file)} hard-codes a Weibo endpoint`),
 );
 
+const EXPORT_FORBIDDEN_PATH = /\breqwest\b|\b(?:services|super)::(?:weibo|image_store)\b/;
+
+/** True when an export-side Rust file imports or references reqwest, services::weibo, or services::image_store. */
+function hasExportNetworkViolation(source) {
+  const stripped = stripRustComments(source, { stripStrings: true });
+  if (EXPORT_FORBIDDEN_PATH.test(stripped)) return true;
+  return expandRustUsePaths(stripped).some((path) => EXPORT_FORBIDDEN_PATH.test(path));
+}
+
 rule("R16", "export stays offline: no reqwest, weibo client, or image downloads in export code", () => {
   const files = [...rustFiles("services/export"), join(RUST, "commands/export.rs")];
   return files
-    .filter((file) => /\breqwest\b|\bservices::weibo\b|\bservices::image_store\b/.test(read(file)))
+    .filter((file) => hasExportNetworkViolation(read(file)))
     .map((file) => `${rel(file)} imports network code; export must read only from crate::services::cache`);
 });
 
@@ -209,42 +516,78 @@ function applySerdeRenameAll(variant, renameAll) {
   if (renameAll === "kebab-case") return words.join("-");
   if (renameAll === "snake_case") return words.join("_");
   if (renameAll === "camelCase") return words[0] + words.slice(1).map((w) => w[0].toUpperCase() + w.slice(1)).join("");
+  if (renameAll === "lowercase") return words.join("");
+  if (renameAll === "UPPERCASE") return words.join("").toUpperCase();
+  if (renameAll === "SCREAMING_SNAKE_CASE") return words.join("_").toUpperCase();
+  if (renameAll === "SCREAMING-KEBAB-CASE") return words.join("-").toUpperCase();
   return variant;
 }
 
-function rustEnumWireValues(file, enumName) {
-  const source = read(file);
-  const match = source.match(
-    new RegExp(`((?:#\\[[^\\]]+\\]\\s*)*)pub\\s+enum\\s+${enumName}\\s*\\{([^}]*)\\}`),
-  );
+function rustEnumWireValuesFromSource(source, enumName) {
+  const clean = stripRustComments(source);
+  const declRe = new RegExp(`\\bpub\\s+enum\\s+${enumName}\\b\\s*(?:<[^>]*>\\s*)?\\{`);
+  const match = declRe.exec(clean);
   if (!match) return null;
-  const [, attrs, body] = match;
-  const renameAll = attrs.match(/rename_all\s*=\s*"([^"]+)"/)?.[1] ?? null;
+  const openBrace = match.index + match[0].length - 1;
+  const closeBrace = findClosingDelimiter(clean, openBrace, "{", "}");
+  if (closeBrace === -1) return null;
+
+  let renameAll = null;
+  for (const attr of findPrecedingAttributes(clean, match.index)) {
+    const args = extractSerdeArgs(attr);
+    if (!args) continue;
+    const found = extractSerdeStringArg(args, "rename_all");
+    if (found !== null) renameAll = found;
+  }
+
+  const body = clean.slice(openBrace + 1, closeBrace);
   const values = [];
   let pendingRename = null;
-  for (const rawLine of body.split("\n")) {
-    const line = rawLine.replace(/\/\/.*$/, "").trim();
-    if (!line) continue;
-    const rename = line.match(/^#\[serde\(rename\s*=\s*"([^"]+)"\)\]/);
-    if (rename) {
-      pendingRename = rename[1];
+  let i = 0;
+  while (i < body.length) {
+    if (/[\s,]/.test(body[i])) {
+      i++;
       continue;
     }
-    if (line.startsWith("#[")) continue;
-    const variant = line.match(/^(\w+)\s*,?$/);
-    if (variant) {
-      values.push(pendingRename ?? applySerdeRenameAll(variant[1], renameAll));
-      pendingRename = null;
+    if (body[i] === "#" && body[i + 1] === "[") {
+      const end = findClosingDelimiter(body, i + 1, "[", "]");
+      if (end === -1) break;
+      const args = extractSerdeArgs(body.slice(i, end + 1));
+      if (args) {
+        const found = extractSerdeStringArg(args, "rename");
+        if (found !== null) pendingRename = found;
+      }
+      i = end + 1;
+      continue;
     }
+    const variantMatch = body.slice(i).match(/^([A-Za-z_]\w*)/);
+    if (!variantMatch) {
+      i++;
+      continue;
+    }
+    values.push(pendingRename ?? applySerdeRenameAll(variantMatch[1], renameAll));
+    pendingRename = null;
+    i += variantMatch[0].length;
+    i = skipToTopLevelComma(body, i);
   }
   return values;
 }
 
-function tsUnionValues(typeName) {
-  const source = read(join(TS, "types/contracts.ts"));
-  const match = source.match(new RegExp(`export\\s+type\\s+${typeName}\\s*=([\\s\\S]*?);`));
+function rustEnumWireValues(file, enumName) {
+  return rustEnumWireValuesFromSource(read(file), enumName);
+}
+
+function tsUnionValuesFromSource(source, typeName) {
+  const clean = stripTsComments(source);
+  const match = clean.match(new RegExp(`export\\s+type\\s+${typeName}\\s*=([\\s\\S]*?);`));
   if (!match) return null;
-  return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  return [...match[1].matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'/g)].map(
+    (m) => m[1] ?? m[2],
+  );
+}
+
+function tsUnionValues(typeName) {
+  return tsUnionValuesFromSource(read(join(TS, "types/contracts.ts")), typeName);
 }
 
 rule("R17", "shared wire enum literals in contracts.ts match Rust serde renames", () => {
@@ -285,27 +628,85 @@ const LEGACY_WIRE_DEFAULTS = new Set(["DownloadRequest.min_text_length", "Downlo
 /** Attributes that let a request field be missing or spelled another way. */
 const WIRE_SHIM = /\b(default|alias|deserialize_with|serialize_with|skip_serializing_if|skip_deserializing)\b/;
 
-/** Fields of the `pub struct`s in a file, as [struct, field, serde attributes]. */
-function rustStructFields(file) {
-  const fields = [];
-  const source = read(file);
-  for (const [, name, body] of source.matchAll(/pub\s+struct\s+(\w+)\s*\{([^}]*)\}/g)) {
-    let attrs = [];
-    for (const rawLine of body.split("\n")) {
-      const line = rawLine.trim();
-      if (line.startsWith("//")) continue;
-      if (line.startsWith("#[")) {
-        attrs.push(line);
+/** Struct-level serde attribute that lets every missing field silently fall back to Default::default(). */
+const STRUCT_WIRE_SHIM = /\bdefault\b/;
+
+/** Parse `pub struct`s in Rust source, returning struct-level and field-level `#[serde(...)]` attributes. */
+function rustStructsFromSource(source) {
+  const clean = stripRustComments(source);
+  const structs = [];
+  for (const match of clean.matchAll(/\bpub\s+struct\s+(\w+)\s*(?:<[^>]*>\s*)?\{/g)) {
+    const name = match[1];
+    const openBrace = match.index + match[0].length - 1;
+    const closeBrace = findClosingDelimiter(clean, openBrace, "{", "}");
+    if (closeBrace === -1) continue;
+
+    const serdeAttrs = findPrecedingAttributes(clean, match.index).filter((attr) => extractSerdeArgs(attr) !== null);
+    const body = clean.slice(openBrace + 1, closeBrace);
+    const fields = [];
+    let pendingAttrs = [];
+    let i = 0;
+    while (i < body.length) {
+      if (/[\s,]/.test(body[i])) {
+        i++;
         continue;
       }
-      const field = line.match(/^pub\s+(\w+)\s*:/);
-      if (field) {
-        fields.push([name, field[1], attrs.filter((attr) => attr.includes("serde("))]);
+      if (body[i] === "#" && body[i + 1] === "[") {
+        const end = findClosingDelimiter(body, i + 1, "[", "]");
+        if (end === -1) break;
+        pendingAttrs.push(body.slice(i, end + 1));
+        i = end + 1;
+        continue;
       }
-      attrs = [];
+      const fieldMatch = body.slice(i).match(/^(?:pub(?:\s*\([^)]*\))?\s+)?(\w+)\s*:/);
+      if (fieldMatch) {
+        fields.push({
+          name: fieldMatch[1],
+          serdeAttrs: pendingAttrs.filter((attr) => extractSerdeArgs(attr) !== null),
+        });
+        pendingAttrs = [];
+        i += fieldMatch[0].length;
+        i = skipToTopLevelComma(body, i);
+        continue;
+      }
+      pendingAttrs = [];
+      i = skipToTopLevelComma(body, i);
+    }
+    structs.push({ name, serdeAttrs, fields });
+  }
+  return structs;
+}
+
+/** Check Rust request structs for disallowed struct-level or field-level serde compatibility shims. */
+function findR19RustViolations(source, fileLabel = "src-tauri/src/models/request.rs") {
+  const violations = [];
+  for (const { name: structName, serdeAttrs, fields } of rustStructsFromSource(source)) {
+    for (const attr of serdeAttrs) {
+      const args = stripRustComments(extractSerdeArgs(attr), { stripStrings: true });
+      if (STRUCT_WIRE_SHIM.test(args)) {
+        const compactAttr = attr.replace(/\s+/g, " ");
+        violations.push(
+          `${fileLabel}: ${structName} carries struct-level ${compactAttr}. The window and the backend ship in one ` +
+            "binary, so every request field must be explicit: delete the attribute and send all fields " +
+            "from src/types/contracts.ts.",
+        );
+      }
+    }
+    for (const { name: field, serdeAttrs: fieldAttrs } of fields) {
+      for (const attr of fieldAttrs) {
+        const args = stripRustComments(extractSerdeArgs(attr), { stripStrings: true });
+        if (WIRE_SHIM.test(args) && !LEGACY_WIRE_DEFAULTS.has(`${structName}.${field}`)) {
+          const compactAttr = attr.replace(/\s+/g, " ");
+          violations.push(
+            `${fileLabel}: ${structName}.${field} carries ${compactAttr}. The window and the backend ship in one ` +
+              "binary, so a request field is required on both sides: delete the attribute and send the field " +
+              "from src/types/contracts.ts.",
+          );
+        }
+      }
     }
   }
-  return fields;
+  return violations;
 }
 
 /** Fields of an interface in contracts.ts, as [field, optional], or null when it is missing. */
@@ -317,19 +718,8 @@ function tsInterfaceFields(name) {
 }
 
 rule("R19", "a window request carries no compatibility layer: the window and the backend ship in one binary", () => {
-  const violations = [];
   const rustFile = join(RUST, "models/request.rs");
-  for (const [structName, field, attrs] of rustStructFields(rustFile)) {
-    for (const attr of attrs) {
-      if (WIRE_SHIM.test(attr) && !LEGACY_WIRE_DEFAULTS.has(`${structName}.${field}`)) {
-        violations.push(
-          `${rel(rustFile)}: ${structName}.${field} carries ${attr}. The window and the backend ship in one ` +
-            "binary, so a request field is required on both sides: delete the attribute and send the field " +
-            "from src/types/contracts.ts.",
-        );
-      }
-    }
-  }
+  const violations = findR19RustViolations(read(rustFile), rel(rustFile));
   for (const name of ["DownloadRequest", "ExportRequest"]) {
     const fields = tsInterfaceFields(name);
     if (!fields) {
@@ -364,17 +754,34 @@ rule("R14", "no [profile] tables in .cargo/config.toml: they silently override C
 
 // ── Run ─────────────────────────────────────────────────────────────────────────────────────
 
-let failed = 0;
-for (const { id, description, check } of rules) {
-  const violations = check();
-  if (violations.length === 0) continue;
-  failed += violations.length;
-  console.error(`✗ ${id} — ${description}`);
-  for (const violation of violations) console.error(`    ${violation}`);
+function runAllRules() {
+  let failed = 0;
+  for (const { id, description, check } of rules) {
+    const violations = check();
+    if (violations.length === 0) continue;
+    failed += violations.length;
+    console.error(`✗ ${id} — ${description}`);
+    for (const violation of violations) console.error(`    ${violation}`);
+  }
+  if (failed > 0) {
+    console.error(`\n${failed} architecture violation(s). Each line above says what to change.`);
+    process.exitCode = 1;
+  } else {
+    console.log(`Architecture OK (${rules.length} rules).`);
+  }
 }
-if (failed > 0) {
-  console.error(`\n${failed} architecture violation(s). Each line above says what to change.`);
-  process.exitCode = 1;
-} else {
-  console.log(`Architecture OK (${rules.length} rules).`);
+
+export {
+  stripRustComments,
+  stripTsComments,
+  expandRustUsePaths,
+  hasExportNetworkViolation,
+  rustEnumWireValuesFromSource,
+  tsUnionValuesFromSource,
+  rustStructsFromSource,
+  findR19RustViolations,
+};
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  runAllRules();
 }
