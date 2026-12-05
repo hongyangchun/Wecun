@@ -80,7 +80,7 @@ npm run tauri build
 ### 前端与架构守卫
 
 ```bash
-npm run check          # 版本号一致性 + 架构边界与 IPC 契约检查（R1–R5, R7–R15）
+npm run check          # 版本号一致性 + 架构边界与 IPC 契约检查
 npm run build          # TypeScript 类型检查 + 前端构建
 npm test -- --run      # Vitest 单元测试与组件测试
 ```
@@ -93,8 +93,6 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
-
-架构地图、依赖方向与业务不变量见 [docs/architecture/README.md](./docs/architecture/README.md)。
 
 ### Smoke Checklist
 

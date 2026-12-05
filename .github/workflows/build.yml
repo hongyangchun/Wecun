@@ -47,7 +47,7 @@ jobs:
 
       - run: npm test -- --run
 
-      # Module boundaries and the TS↔Rust command/event contract, as code. See docs/architecture/README.md.
+      # Module boundaries, the TS↔Rust command/event contract and the request shapes, as code.
       - run: npm run check:arch
 
       - name: Build the landing page
