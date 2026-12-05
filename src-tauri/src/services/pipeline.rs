@@ -2558,4 +2558,21 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn favorites_mode_ignores_min_text_length() {
+        let dir = temp_output_dir("favorites-ignores-length");
+        let mut favorites = request(&dir);
+        favorites.source_type = SourceType::Favorites;
+        favorites.min_text_length = 50;
+
+        let (result, _, _) = run(&favorites, &FakeSource::new(timeline(1, 2))).await;
+
+        assert_eq!(
+            result.unwrap().saved,
+            2,
+            "short favorites posts are kept even when min_text_length is set"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

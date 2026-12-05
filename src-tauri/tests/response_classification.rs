@@ -61,6 +61,10 @@ fn a_bare_forbidden_response_is_not_treated_as_a_lost_login() {
         StatusCode::from_u16(418).unwrap(),
         "<html>访问过于频繁</html>"
     ));
+    assert!(!is_auth_invalid_response(
+        StatusCode::TOO_MANY_REQUESTS,
+        r#"{"code":10000,"message":"请求过于频繁"}"#
+    ));
 
     // The body still decides: a 403 that carries the sign-in redirect is a lost login.
     assert!(is_auth_invalid_response(

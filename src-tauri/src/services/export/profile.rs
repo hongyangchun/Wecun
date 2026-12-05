@@ -559,4 +559,56 @@ mod tests {
         assert!(!md.contains("## 语义关键词"));
         assert!(!md.contains("## 有趣发现"));
     }
+
+    #[tokio::test]
+    async fn export_writes_profile_markdown_named_after_author() {
+        let dir = std::env::temp_dir().join(format!(
+            "wecun-profile-export-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let post = crate::models::WeiboPost {
+            mblogid: "abc".to_string(),
+            created_at: "2024-03-19 09:53:32".to_string(),
+            text: "测试内容".to_string(),
+            images: vec![],
+            is_repost: false,
+            repost_user: None,
+            repost_text: None,
+            region: None,
+            source_url: "https://weibo.com/123456/abc".to_string(),
+            author: "测试博主".to_string(),
+            tags: vec![],
+        };
+        let meta = crate::models::BackupMeta {
+            uid: "123456".to_string(),
+            source_type: crate::models::SourceType::Profile,
+            post_count: 1,
+            author: "测试博主".to_string(),
+            filter: crate::models::PostFilter::All,
+            min_text_length: 0,
+            ignore_deleted: false,
+            start_timestamp: None,
+            end_timestamp: None,
+        };
+        crate::services::cache::save_finished_backup(
+            &[post],
+            dir.to_str().unwrap(),
+            crate::models::ExportContext::default(),
+            &meta,
+            vec![],
+        )
+        .await
+        .unwrap();
+
+        let written = super::export(dir.to_str().unwrap(), &sample_local_profile())
+            .await
+            .unwrap();
+        assert_eq!(written, dir.join("测试博主_画像分析.md"));
+        let content = std::fs::read_to_string(&written).unwrap();
+        assert!(content.starts_with("---\nname: \"测试博主\"\nuid: \"123456\"\n---\n"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
