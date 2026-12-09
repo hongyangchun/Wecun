@@ -35,7 +35,11 @@ jobs:
       - name: Determine run mode
         id: mode
         run: |
-          if [[ "${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}" == "true" ]]; then
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            echo "::error::Manual release dispatch (workflow_dispatch) must be run on branch main (got ${GITHUB_REF})."
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* || ("${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${GITHUB_REF}" == "refs/heads/main") ]]; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
           else
             echo "is_release=false" >> "$GITHUB_OUTPUT"
@@ -300,7 +304,10 @@ jobs:
   create-release:
     name: Publish release
     needs: [changes, release-check]
-    if: needs.changes.outputs.is_release == 'true'
+    if: >-
+      needs.changes.outputs.is_release == 'true' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
