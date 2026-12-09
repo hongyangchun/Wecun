@@ -70,10 +70,10 @@ npm run tauri build
 
 ## 发布流程
 
-- 推送到 `main` 会自动构建三端并发布 Release，版本号取自 `package.json`。
-- 版本号的来源是 `package.json`（npm）和 `src-tauri/Cargo.toml`（Cargo / Tauri，`tauri.conf.json` 不单独写版本）；`package-lock.json` 与 `Cargo.lock` 由工具维护。每次发布前先升版本号（`npm version <x.y.z>` 后改 `Cargo.toml` 并更新 `Cargo.lock`），`npm run check:versions` 会检查四处是否一致，CI 也会检查。
-- 版本号对应的 Release 已存在时，CI 直接失败，不会覆盖已发布的文件。
-- 建议先提 Pull Request：CI 会在 PR 上完整演练一次发布（`Assemble release (rehearsal)`），缺文件或文件重名都会失败。
+- **正式发版方式**：推送 `v*` 标签（如 `git tag v1.0.11 && git push origin v1.0.11`）或在 GitHub Actions 页面手动触发 `Build Desktop App` 的 `workflow_dispatch`，才会执行三端（macOS universal / Windows / Linux）全量签名构建、完整产物装配校验（`Assemble release`）并发布 GitHub Release。
+- 版本号的来源是 `package.json`（npm）和 `src-tauri/Cargo.toml`（Cargo / Tauri，`tauri.conf.json` 不单独写版本）；`package-lock.json` 与 `Cargo.lock` 由工具维护。每次发布前先升版本号（`npm version <x.y.z>` 后改 `Cargo.toml` 并更新 `Cargo.lock`），`npm run check:versions` 会检查四处是否一致；推送 `v*` 标签时 CI 还会校验标签与 `package.json` 版本一致。
+- 版本号对应的 Release 已存在时，发版流程会直接失败，不会覆盖已发布的文件。
+- **日常合并与 PR 校验**：推送到 `main`（非 tag）仅按变更路径执行测试（纯文档/LICENSE 变更会跳过重型任务），不会触发发版；Pull Request 会运行测试及 Windows/Linux 打包校验（跳过 macOS universal 以节省 CI 计费，落地页 `landing/` 仅在对应目录改动或正式发版时构建）。
 
 ## 测试与架构检查
 
